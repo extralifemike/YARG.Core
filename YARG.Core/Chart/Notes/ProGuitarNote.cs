@@ -23,6 +23,22 @@ namespace YARG.Core.Chart
 
         public bool IsMuted => (ProFlags & ProGuitarNoteFlags.Muted) != 0;
 
+        public bool IsPalmMuted     => (ProFlags & ProGuitarNoteFlags.PalmMute) != 0;
+        public bool IsHarmonic      => (ProFlags & ProGuitarNoteFlags.Harmonic) != 0;
+        public bool IsPinchHarmonic => (ProFlags & ProGuitarNoteFlags.PinchHarmonic) != 0;
+        public bool IsBend          => (ProFlags & ProGuitarNoteFlags.Bend) != 0;
+        public bool IsSlide         => (ProFlags & ProGuitarNoteFlags.Slide) != 0;
+        public bool IsVibrato       => (ProFlags & ProGuitarNoteFlags.Vibrato) != 0;
+
+        /// <summary>Destination fret of a slide, or -1 if the note does not slide.</summary>
+        public int SlideToFret { get; set; } = -1;
+
+        /// <summary>Largest bend in the note, in whole-tone steps (0.5 = half step).</summary>
+        public float BendSteps { get; set; }
+
+        /// <summary>The name of the chord this note belongs to, if the source chart provides one.</summary>
+        public string ChordName { get; set; } = string.Empty;
+
         public ProGuitarNote(ProGuitarString proString, int proFret, ProGuitarNoteType type, ProGuitarNoteFlags proFlags,
             NoteFlags flags, double time, double timeLength, uint tick, uint tickLength)
             : this((int) proString, proFret, type, proFlags, flags, time, timeLength, tick, tickLength)
@@ -47,6 +63,10 @@ namespace YARG.Core.Chart
             Type = other.Type;
 
             ProFlags = _proFlags = other._proFlags;
+
+            SlideToFret = other.SlideToFret;
+            BendSteps = other.BendSteps;
+            ChordName = other.ChordName;
         }
 
         public override void AddChildNote(ProGuitarNote note)
@@ -102,5 +122,21 @@ namespace YARG.Core.Chart
         Disjoint        = 1 << 1,
 
         Muted = 1 << 2, // TODO: would this make more sense as its own note type? physically, only strums can be muted
+
+        // Real guitar techniques (from Rocksmith-style charts)
+        PalmMute       = 1 << 3,
+        Harmonic       = 1 << 4,
+        PinchHarmonic  = 1 << 5,
+        Bend           = 1 << 6,
+        Slide          = 1 << 7,
+        UnpitchedSlide = 1 << 8,
+        Vibrato        = 1 << 9,
+        Accent         = 1 << 10,
+        Tremolo        = 1 << 11,
+        Slap           = 1 << 12,
+        Pop            = 1 << 13,
+
+        /// <summary>Displayed but not scored.</summary>
+        Unscored       = 1 << 14,
     }
 }
