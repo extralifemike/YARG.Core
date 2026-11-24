@@ -14,8 +14,13 @@ namespace YARG.Core.Chart.RealGuitar
     {
         public RealGuitarArrangement? Guitar;
         public RealGuitarArrangement? Bass;
-        /// <summary>Seconds added to the arrangements' times.</summary>
+        /// <summary>Seconds added to the arrangements' (scaled) times.</summary>
         public double Offset;
+        /// <summary>Speed correction: YARG time = arrangement time × TimeScale + Offset.</summary>
+        public double TimeScale = 1;
+
+        /// <summary>Converts a time in the arrangement to a time in the YARG song.</summary>
+        public double ToSongTime(double arrangementTime) => arrangementTime * TimeScale + Offset;
         public RealGuitarSyncResult? AutoSync;
         public string SourcePath = string.Empty;
     }
@@ -71,15 +76,19 @@ namespace YARG.Core.Chart.RealGuitar
             if (link.Offset.HasValue)
             {
                 info.Offset = link.Offset.Value;
+                info.TimeScale = link.TimeScale;
             }
             else
             {
-                var sync = SyncBest(chart, guitar, bass);
+                // Every arrangement in the CDLC is evidence, not just the linked ones
+                var sync = RealGuitarSync.FindSync(arrangements, chart);
                 info.AutoSync = sync;
                 info.Offset = sync.Offset;
+                // Below 0.001% (3 ms over a 5-minute song) a speed difference is just measurement noise
+                info.TimeScale = Math.Abs(sync.TimeScale - 1) > 1e-5 ? sync.TimeScale : 1;
                 YargLogger.LogInfo($"Real guitar auto-sync for {link.SongFolder}: {sync}");
 
-                if (sync.Confidence < 0.3)
+                if (sync.Confidence < RealGuitarSync.CONFIDENT)
                 {
                     // Too unsure to save; it will be worked out again next time
                     YargLogger.LogWarning("Real guitar auto-sync is unsure. Check the timing and set \"offset\" in " +
@@ -88,6 +97,7 @@ namespace YARG.Core.Chart.RealGuitar
                 else
                 {
                     link.Offset = sync.Offset;
+                    link.TimeScale = info.TimeScale;
                     link.AutoOffsetConfidence = sync.Confidence;
                     try
                     {
@@ -101,31 +111,14 @@ namespace YARG.Core.Chart.RealGuitar
             }
 
             if (guitar != null)
-                chart.ProGuitar_22Fret = RealGuitarTrackBuilder.Build(guitar, GUITAR_INSTRUMENT, chart.SyncTrack, info.Offset);
+                chart.ProGuitar_22Fret = RealGuitarTrackBuilder.Build(guitar, GUITAR_INSTRUMENT, chart.SyncTrack,
+                    info.Offset, info.TimeScale);
             if (bass != null)
-                chart.ProBass_22Fret = RealGuitarTrackBuilder.Build(bass, BASS_INSTRUMENT, chart.SyncTrack, info.Offset);
+                chart.ProBass_22Fret = RealGuitarTrackBuilder.Build(bass, BASS_INSTRUMENT, chart.SyncTrack,
+                    info.Offset, info.TimeScale);
 
             chart.RealGuitar = info;
             return true;
-        }
-
-        /// <summary>
-        /// The guitar and bass arrangements come from the same CDLC, so they share one offset. Each is synced and
-        /// the more confident result is used.
-        /// </summary>
-        private static RealGuitarSyncResult SyncBest(SongChart chart, RealGuitarArrangement? guitar, RealGuitarArrangement? bass)
-        {
-            RealGuitarSyncResult? best = null;
-            foreach (var arrangement in new[] { guitar, bass })
-            {
-                if (arrangement == null)
-                    continue;
-
-                var result = RealGuitarSync.FindOffset(arrangement, chart);
-                if (best == null || result.Confidence > best.Value.Confidence)
-                    best = result;
-            }
-            return best ?? default;
         }
 
         private static string Names(List<RealGuitarArrangement> arrangements)

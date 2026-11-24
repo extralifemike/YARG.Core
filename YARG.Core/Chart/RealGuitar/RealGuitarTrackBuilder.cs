@@ -28,10 +28,13 @@ namespace YARG.Core.Chart.RealGuitar
         /// <param name="instrument">A pro guitar or pro bass instrument (17 or 22 fret).</param>
         /// <param name="syncTrack">The sync track of the YARG song the arrangement is linked to.</param>
         /// <param name="timeOffset">
-        /// Seconds added to every source time to line it up with the YARG song's audio.
+        /// Seconds added to every (scaled) source time to line it up with the YARG song's audio.
+        /// </param>
+        /// <param name="timeScale">
+        /// Speed correction: YARG time = source time × timeScale + timeOffset.
         /// </param>
         public static InstrumentTrack<ProGuitarNote> Build(RealGuitarArrangement arrangement, Instrument instrument,
-            SyncTrack syncTrack, double timeOffset = 0)
+            SyncTrack syncTrack, double timeOffset = 0, double timeScale = 1)
         {
             if (instrument.ToNativeGameMode() != GameMode.ProGuitar)
                 throw new ArgumentException($"Instrument {instrument} is not a pro guitar instrument!", nameof(instrument));
@@ -40,21 +43,22 @@ namespace YARG.Core.Chart.RealGuitar
             foreach (var (difficulty, fraction) in DifficultyFractions)
             {
                 difficulties[difficulty] = BuildDifficulty(arrangement, instrument, difficulty, fraction,
-                    syncTrack, timeOffset);
+                    syncTrack, timeOffset, timeScale);
             }
 
             return new InstrumentTrack<ProGuitarNote>(instrument, difficulties);
         }
 
         private static InstrumentDifficulty<ProGuitarNote> BuildDifficulty(RealGuitarArrangement arrangement,
-            Instrument instrument, Difficulty difficulty, double fraction, SyncTrack syncTrack, double timeOffset)
+            Instrument instrument, Difficulty difficulty, double fraction, SyncTrack syncTrack, double timeOffset,
+            double timeScale)
         {
             var notes = new List<ProGuitarNote>();
             var phrases = new List<Phrase>();
 
             foreach (var ev in arrangement.GetEvents(fraction))
             {
-                double time = ev.Time + timeOffset;
+                double time = ev.Time * timeScale + timeOffset;
                 if (time < 0 || ev.Notes.Count == 0)
                     continue;
 
@@ -63,8 +67,8 @@ namespace YARG.Core.Chart.RealGuitar
                 double timeLength = 0;
                 if (ev.Sustain > 0)
                 {
-                    tickLength = syncTrack.TimeToTick(time + ev.Sustain) - tick;
-                    timeLength = ev.Sustain;
+                    timeLength = ev.Sustain * timeScale;
+                    tickLength = syncTrack.TimeToTick(time + timeLength) - tick;
                 }
 
                 var type = GetNoteType(ev.Notes[0].Techniques);
@@ -100,8 +104,8 @@ namespace YARG.Core.Chart.RealGuitar
                 if (!phrase.IsSolo)
                     continue;
 
-                double start = phrase.StartTime + timeOffset;
-                double end = phrase.EndTime + timeOffset;
+                double start = phrase.StartTime * timeScale + timeOffset;
+                double end = phrase.EndTime * timeScale + timeOffset;
                 if (end <= 0)
                     continue;
 

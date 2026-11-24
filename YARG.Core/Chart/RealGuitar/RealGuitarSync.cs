@@ -5,90 +5,237 @@ namespace YARG.Core.Chart.RealGuitar
 {
     public readonly struct RealGuitarSyncResult
     {
-        /// <summary>Seconds to add to the arrangement's times.</summary>
+        /// <summary>Seconds added to the arrangement's times (after scaling).</summary>
         public readonly double Offset;
-        /// <summary>0..1. Below about 0.3 the result should be checked by hand.</summary>
+        /// <summary>
+        /// Speed correction: YARG time = source time × TimeScale + Offset. Differs from 1 when the CDLC's audio
+        /// runs at a very slightly different speed from the YARG song's.
+        /// </summary>
+        public readonly double TimeScale;
+        /// <summary>0..1. Results below <see cref="RealGuitarSync.CONFIDENT"/> should be checked by hand.</summary>
         public readonly double Confidence;
-        /// <summary>Fraction of arrangement notes that land on a reference note at this offset.</summary>
+        /// <summary>Average fraction of notes that line up, over every (arrangement, YARG part) comparison.</summary>
         public readonly double MatchFraction;
-        /// <summary>The YARG part the arrangement was compared against.</summary>
-        public readonly string Reference;
+        /// <summary>The same for the best different answer (the runner-up).</summary>
+        public readonly double RunnerUpMatchFraction;
+        public readonly int Comparisons;
+        /// <summary>Typical remaining timing difference between matched notes, in milliseconds.</summary>
+        public readonly double ResidualMs;
 
-        public RealGuitarSyncResult(double offset, double confidence, double matchFraction, string reference)
+        public RealGuitarSyncResult(double offset, double timeScale, double confidence, double matchFraction,
+            double runnerUpMatchFraction, int comparisons, double residualMs)
         {
             Offset = offset;
+            TimeScale = timeScale;
             Confidence = confidence;
             MatchFraction = matchFraction;
-            Reference = reference;
+            RunnerUpMatchFraction = runnerUpMatchFraction;
+            Comparisons = comparisons;
+            ResidualMs = residualMs;
         }
 
         public override string ToString() =>
-            $"offset {Offset:+0.000;-0.000}s against {Reference} ({MatchFraction:P0} of notes match, confidence {Confidence:F2})";
+            $"offset {Offset:+0.000;-0.000}s, speed {TimeScale:0.00000}, {MatchFraction:P0} of notes line up " +
+            $"(runner-up {RunnerUpMatchFraction:P0}) over {Comparisons} comparisons, notes within ~{ResidualMs:F0} ms, " +
+            $"confidence {Confidence:F2}";
     }
 
     /// <summary>
-    /// Works out the time offset between an external arrangement and a YARG song by comparing note onsets.
+    /// Works out how an external chart's timing maps onto a YARG song by comparing when notes happen.
     /// </summary>
     /// <remarks>
-    /// Beat grids alone are ambiguous (a steady tempo lines up at every whole beat), but the rhythm of the
-    /// notes only lines up at one offset. Every pair of (arrangement note, YARG note) within the search range
-    /// votes for the offset between them; the most-voted offset wins and is then refined to the median of the
-    /// matched pairs.
+    /// Every CDLC arrangement is compared with every charted YARG part (guitar, bass, drums, keys).
+    /// <list type="number">
+    /// <item>Candidates: for each comparison, the strongest offsets from two searches. One votes over the offsets
+    /// between every pair of notes (precise when the rhythm is distinctive); the other cross-correlates how busy
+    /// each chart is over time (follows the song's structure, so a steady strum cannot fool it).</item>
+    /// <item>Each candidate is sharpened by note-level voting nearby, then a straight line is fitted through the
+    /// matched notes' differences, giving an offset and a speed correction (the two recordings may run at very
+    /// slightly different speeds).</item>
+    /// <item>Every candidate is scored by how well ALL comparisons line up with it at once. Only the true answer
+    /// fits every part; one a beat off fits the steady parts but not the distinctive ones.</item>
+    /// </list>
+    /// Confidence comes from how clearly the winner beats the best different answer, and how well it fits overall.
     /// </remarks>
     public static class RealGuitarSync
     {
+        /// <summary>Results at or above this are trusted and saved.</summary>
+        public const double CONFIDENT = 0.4;
+
         private const double MAX_OFFSET = 60.0;   // seconds searched either way
-        private const double BIN = 0.005;         // 5 ms histogram bins
-        private const double TOLERANCE = 0.05;    // a note within 50 ms counts as a match
-        private const int MIN_REFERENCE_NOTES = 20;
+        private const double VOTE_BIN = 0.005;
+        private const double COARSE_BIN = 0.05;
+        private const double SMOOTHING = 0.75;    // seconds (gaussian sigma) for the density curves
+        private const int PEAKS_PER_SEARCH = 3;
+        private const double FINE_WINDOW = 0.6;   // seconds either side of a candidate
+        private const double FINE_BIN = 0.002;
+        private const double TOLERANCE = 0.05;    // notes this close count as lined up
+        private const double FIT_TOLERANCE = 0.08;
+        private const double SAME_ANSWER = 0.03;  // candidates this close are the same answer
+        private const double CLEAR_MARGIN = 0.06; // winning by this much (in match fraction) is a clear win
+        private const double GOOD_MATCH = 0.5;    // this much of the notes lining up is a good fit
+        private const double MAX_SPEED_ERROR = 0.01;
+        private const int MIN_NOTES = 20;
 
-        public static RealGuitarSyncResult FindOffset(RealGuitarArrangement arrangement, SongChart chart)
+        public static RealGuitarSyncResult FindSync(IReadOnlyList<RealGuitarArrangement> arrangements, SongChart chart)
         {
-            var source = new List<double>();
-            foreach (var ev in arrangement.GetEvents(1.0))
+            var references = new List<List<double>>();
+            foreach (var reference in GetReferences(chart))
             {
-                if (source.Count == 0 || ev.Time - source[^1] > 0.001)
-                    source.Add(ev.Time);
+                if (reference.Count >= MIN_NOTES)
+                    references.Add(reference);
             }
 
-            var best = new RealGuitarSyncResult(0, 0, 0, "nothing (no notes to compare)");
-            if (source.Count == 0)
-                return best;
-
-            // Parts that tend to share rhythm with this arrangement, most likely first
-            foreach (var (name, reference) in GetReferences(arrangement, chart))
+            var sources = new List<List<double>>();
+            foreach (var arrangement in arrangements)
             {
-                if (reference.Count < MIN_REFERENCE_NOTES)
+                var source = new List<double>();
+                foreach (var ev in arrangement.GetEvents(1.0))
+                {
+                    if (source.Count == 0 || ev.Time - source[^1] > 0.001)
+                        source.Add(ev.Time);
+                }
+                if (source.Count >= MIN_NOTES)
+                    sources.Add(source);
+            }
+
+            var pairs = new List<(List<double> Source, List<double> Reference)>();
+            foreach (var source in sources)
+            {
+                foreach (var reference in references)
+                    pairs.Add((source, reference));
+            }
+
+            if (pairs.Count == 0)
+                return new RealGuitarSyncResult(0, 1, 0, 0, 0, 0, 0);
+
+            // Gather candidate answers from every comparison
+            var candidates = new List<(double Offset, double Scale)>();
+            foreach (var (source, reference) in pairs)
+            {
+                var starts = new List<double>();
+                starts.AddRange(VotePeaks(source, reference));
+                starts.AddRange(DensityPeaks(source, reference));
+                foreach (double start in starts)
+                {
+                    double fine = FineOffset(source, reference, start);
+                    if (TryFit(source, reference, fine, 1, out double offset, out double scale, out _))
+                        candidates.Add((offset, scale));
+                }
+            }
+
+            if (candidates.Count == 0)
+                return new RealGuitarSyncResult(0, 1, 0, 0, 0, pairs.Count, 0);
+
+            // Score each distinct candidate against every comparison at once
+            candidates.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+            var scored = new List<(double Offset, double Scale, double Score)>();
+            double lastOffset = double.NegativeInfinity;
+            foreach (var (offset, scale) in candidates)
+            {
+                if (offset - lastOffset < 0.01)
                     continue;
-
-                var result = Align(source, reference, name);
-                if (result.Confidence > best.Confidence)
-                    best = result;
+                lastOffset = offset;
+                scored.Add((offset, scale, JointMatch(pairs, offset, scale)));
             }
 
-            return best;
+            var best = scored[0];
+            foreach (var candidate in scored)
+            {
+                if (candidate.Score > best.Score)
+                    best = candidate;
+            }
+
+            double runnerUp = 0;
+            foreach (var candidate in scored)
+            {
+                if (Math.Abs(candidate.Offset - best.Offset) > SAME_ANSWER && candidate.Score > runnerUp)
+                    runnerUp = candidate.Score;
+            }
+
+            // Final fit through every comparison's matched notes together
+            JointFit(pairs, best.Offset, best.Scale, out double finalOffset, out double finalScale, out double residual);
+            double finalScore = JointMatch(pairs, finalOffset, finalScale);
+            if (finalScore < best.Score)
+            {
+                finalOffset = best.Offset;
+                finalScale = best.Scale;
+                finalScore = best.Score;
+            }
+
+            double confidence = Math.Min(1, (finalScore - runnerUp) / CLEAR_MARGIN) * Math.Min(1, finalScore / GOOD_MATCH);
+            confidence = Math.Max(0, confidence);
+
+            return new RealGuitarSyncResult(finalOffset, finalScale, confidence, finalScore, runnerUp, pairs.Count,
+                residual * 1000);
         }
 
-        private static IEnumerable<(string, List<double>)> GetReferences(RealGuitarArrangement arrangement, SongChart chart)
+        /// <summary>Average, over every comparison, of the fraction of notes that line up.</summary>
+        private static double JointMatch(List<(List<double> Source, List<double> Reference)> pairs, double offset, double scale)
         {
-            if (arrangement.IsBass)
+            double total = 0;
+            foreach (var (source, reference) in pairs)
             {
-                yield return ("five-fret bass", Onsets(chart.FiveFretBass));
-                yield return ("six-fret bass", Onsets(chart.SixFretBass));
-                yield return ("five-fret guitar", Onsets(chart.FiveFretGuitar));
+                int matched = 0;
+                foreach (double s in source)
+                {
+                    if (Math.Abs(NearestDifference(reference, s * scale + offset)) <= TOLERANCE)
+                        matched++;
+                }
+                total += matched / (double) source.Count;
             }
-            else
+            return total / pairs.Count;
+        }
+
+        private static void JointFit(List<(List<double> Source, List<double> Reference)> pairs, double offset, double scale,
+            out double finalOffset, out double finalScale, out double residual)
+        {
+            var xs = new List<double>();
+            var ys = new List<double>();
+            foreach (var (source, reference) in pairs)
             {
-                yield return ("five-fret guitar", Onsets(chart.FiveFretGuitar));
-                yield return ("five-fret rhythm", Onsets(chart.FiveFretRhythm));
-                yield return ("five-fret co-op guitar", Onsets(chart.FiveFretCoop));
-                yield return ("six-fret guitar", Onsets(chart.SixFretGuitar));
-                yield return ("five-fret bass", Onsets(chart.FiveFretBass));
+                foreach (double s in source)
+                {
+                    double difference = NearestDifference(reference, s * scale + offset);
+                    if (Math.Abs(difference) <= TOLERANCE)
+                    {
+                        xs.Add(s);
+                        ys.Add(difference);
+                    }
+                }
             }
 
-            yield return ("drums", Onsets(chart.ProDrums));
-            yield return ("drums", Onsets(chart.FourLaneDrums));
-            yield return ("keys", Onsets(chart.Keys));
+            finalOffset = offset;
+            finalScale = scale;
+            residual = 0;
+            if (xs.Count < MIN_NOTES)
+                return;
+
+            FitTrimmed(xs, ys, out double slope, out double intercept, out residual);
+            // y = reference - (s * scale + offset) = slope * s + intercept
+            double newScale = scale + slope;
+            if (Math.Abs(newScale - 1) > MAX_SPEED_ERROR)
+                return;
+            finalScale = newScale;
+            finalOffset = offset + intercept;
+        }
+
+        private static IEnumerable<List<double>> GetReferences(SongChart chart)
+        {
+            yield return Onsets(chart.FiveFretGuitar);
+            yield return Onsets(chart.FiveFretBass);
+            yield return Onsets(chart.FiveFretRhythm);
+            yield return Onsets(chart.FiveFretCoop);
+            yield return Onsets(chart.Keys);
+
+            // Six-fret and the drum variants usually duplicate the parts above; only use them when those are missing
+            if (chart.FiveFretGuitar.IsEmpty)
+                yield return Onsets(chart.SixFretGuitar);
+            if (chart.FiveFretBass.IsEmpty)
+                yield return Onsets(chart.SixFretBass);
+
+            var drums = Onsets(chart.ProDrums);
+            yield return drums.Count > 0 ? drums : Onsets(chart.FourLaneDrums);
         }
 
         private static List<double> Onsets<TNote>(InstrumentTrack<TNote> track)
@@ -103,86 +250,278 @@ namespace YARG.Core.Chart.RealGuitar
             return onsets;
         }
 
-        internal static RealGuitarSyncResult Align(List<double> source, List<double> reference, string referenceName)
+        /// <summary>Strongest offsets when every pair of notes votes for the offset between them.</summary>
+        private static List<double> VotePeaks(List<double> source, List<double> reference)
         {
-            int binCount = (int) (2 * MAX_OFFSET / BIN) + 1;
-            var votes = new float[binCount];
-
-            // Every pair within range votes for its offset, spread over neighbouring bins
-            int spread = (int) (TOLERANCE / BIN);
+            int binCount = (int) (2 * MAX_OFFSET / VOTE_BIN) + 1;
+            var votes = new double[binCount];
+            int spread = (int) (TOLERANCE / VOTE_BIN);
             int start = 0;
             foreach (double s in source)
             {
                 while (start < reference.Count && reference[start] < s - MAX_OFFSET)
                     start++;
-
                 for (int r = start; r < reference.Count && reference[r] <= s + MAX_OFFSET; r++)
                 {
-                    int center = (int) Math.Round((reference[r] - s + MAX_OFFSET) / BIN);
+                    int center = (int) Math.Round((reference[r] - s + MAX_OFFSET) / VOTE_BIN);
                     for (int k = -spread; k <= spread; k++)
                     {
                         int bin = center + k;
                         if (bin >= 0 && bin < binCount)
-                            votes[bin] += 1f - Math.Abs(k) / (float) (spread + 1);
+                            votes[bin] += 1.0 - Math.Abs(k) / (double) (spread + 1);
+                    }
+                }
+            }
+            return TopPeaks(votes, VOTE_BIN, -MAX_OFFSET, 0.15);
+        }
+
+        /// <summary>Strongest offsets when cross-correlating how busy each chart is over time.</summary>
+        private static List<double> DensityPeaks(List<double> source, List<double> reference)
+        {
+            double length = Math.Max(source[^1], reference[^1]) + 5;
+            int n = (int) (length / COARSE_BIN) + 1;
+            var a = Density(source, n);
+            var b = Density(reference, n);
+
+            int maxLag = (int) (MAX_OFFSET / COARSE_BIN);
+            var scores = new double[2 * maxLag + 1];
+            for (int lag = -maxLag; lag <= maxLag; lag++)
+            {
+                // reference[i + lag] against source[i]
+                int from = Math.Max(0, -lag);
+                int to = Math.Min(n, n - lag);
+                double score = 0;
+                for (int i = from; i < to; i++)
+                    score += a[i] * b[i + lag];
+                scores[lag + maxLag] = score;
+            }
+            return TopPeaks(scores, COARSE_BIN, -MAX_OFFSET, 1.0);
+        }
+
+        private static List<double> TopPeaks(double[] curve, double step, double start, double separation)
+        {
+            var peaks = new List<double>();
+            var taken = new bool[curve.Length];
+            int radius = (int) (separation / step);
+            for (int p = 0; p < PEAKS_PER_SEARCH; p++)
+            {
+                int best = -1;
+                for (int i = 0; i < curve.Length; i++)
+                {
+                    if (!taken[i] && (best < 0 || curve[i] > curve[best]))
+                        best = i;
+                }
+                if (best < 0)
+                    break;
+                peaks.Add(start + best * step);
+                for (int i = Math.Max(0, best - radius); i <= Math.Min(curve.Length - 1, best + radius); i++)
+                    taken[i] = true;
+            }
+            return peaks;
+        }
+
+        private static double[] Density(List<double> times, int n)
+        {
+            var counts = new double[n];
+            foreach (double t in times)
+            {
+                int i = (int) (t / COARSE_BIN);
+                if (i >= 0 && i < n)
+                    counts[i]++;
+            }
+
+            int radius = (int) (3 * SMOOTHING / COARSE_BIN);
+            var kernel = new double[2 * radius + 1];
+            for (int k = -radius; k <= radius; k++)
+            {
+                double x = k * COARSE_BIN / SMOOTHING;
+                kernel[k + radius] = Math.Exp(-0.5 * x * x);
+            }
+
+            var smoothed = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (counts[i] == 0)
+                    continue;
+                for (int k = -radius; k <= radius; k++)
+                {
+                    int j = i + k;
+                    if (j >= 0 && j < n)
+                        smoothed[j] += counts[i] * kernel[k + radius];
+                }
+            }
+
+            // Zero mean, unit variance
+            double mean = 0;
+            foreach (double v in smoothed) mean += v;
+            mean /= n;
+            double variance = 0;
+            foreach (double v in smoothed) variance += (v - mean) * (v - mean);
+            double sd = Math.Sqrt(variance / n) + 1e-9;
+            for (int i = 0; i < n; i++)
+                smoothed[i] = (smoothed[i] - mean) / sd;
+            return smoothed;
+        }
+
+        /// <summary>Near the coarse answer, every pair of nearby notes votes for the offset between them.</summary>
+        private static double FineOffset(List<double> source, List<double> reference, double center)
+        {
+            int half = (int) (FINE_WINDOW / FINE_BIN);
+            int spread = (int) (TOLERANCE / FINE_BIN);
+            var votes = new double[2 * half + 1];
+
+            foreach (double s in source)
+            {
+                double low = s + center - FINE_WINDOW - TOLERANCE;
+                int r = LowerBound(reference, low);
+                for (; r < reference.Count && reference[r] <= s + center + FINE_WINDOW + TOLERANCE; r++)
+                {
+                    int bin = (int) Math.Round((reference[r] - s - center) / FINE_BIN) + half;
+                    for (int k = -spread; k <= spread; k++)
+                    {
+                        int i = bin + k;
+                        if (i >= 0 && i < votes.Length)
+                            votes[i] += 1.0 - Math.Abs(k) / (double) (spread + 1);
                     }
                 }
             }
 
-            int bestBin = 0;
-            for (int i = 1; i < binCount; i++)
+            int best = 0;
+            for (int i = 1; i < votes.Length; i++)
             {
-                if (votes[i] > votes[bestBin])
-                    bestBin = i;
+                if (votes[i] > votes[best])
+                    best = i;
             }
-
-            // The runner-up must be well away from the winner (half a second) to count as a rival
-            int exclusion = (int) (0.5 / BIN);
-            float secondVotes = 0;
-            for (int i = 0; i < binCount; i++)
-            {
-                if (Math.Abs(i - bestBin) > exclusion && votes[i] > secondVotes)
-                    secondVotes = votes[i];
-            }
-
-            double coarse = bestBin * BIN - MAX_OFFSET;
-            double offset = Refine(source, reference, coarse, out int matched);
-
-            double matchFraction = matched / (double) source.Count;
-            double distinctness = votes[bestBin] > 0 ? 1 - secondVotes / votes[bestBin] : 0;
-            double confidence = Math.Min(1, matchFraction) * Math.Min(1, distinctness * 2);
-
-            return new RealGuitarSyncResult(offset, confidence, matchFraction, referenceName);
+            return center + (best - half) * FINE_BIN;
         }
 
-        /// <summary>Median of the differences between matched pairs, and how many matched.</summary>
-        private static double Refine(List<double> source, List<double> reference, double offset, out int matched)
+        /// <summary>
+        /// Fits reference = source × scale + offset through the notes matched near a starting answer, dropping
+        /// outliers, so a small speed difference between the two recordings is corrected too.
+        /// </summary>
+        private static bool TryFit(List<double> source, List<double> reference, double startOffset, double startScale,
+            out double offset, out double scale, out double residual)
         {
-            var differences = new List<double>();
+            var xs = new List<double>();
+            var ys = new List<double>();
             foreach (double s in source)
             {
-                double target = s + offset;
-                int index = reference.BinarySearch(target);
-                if (index < 0)
-                    index = ~index;
-
-                double bestDifference = double.MaxValue;
-                for (int i = Math.Max(0, index - 1); i <= Math.Min(reference.Count - 1, index); i++)
+                double difference = NearestDifference(reference, s * startScale + startOffset);
+                if (Math.Abs(difference) <= FIT_TOLERANCE)
                 {
-                    double difference = reference[i] - target;
-                    if (Math.Abs(difference) < Math.Abs(bestDifference))
-                        bestDifference = difference;
+                    xs.Add(s);
+                    ys.Add(difference);
                 }
-
-                if (Math.Abs(bestDifference) <= TOLERANCE)
-                    differences.Add(bestDifference);
             }
 
-            matched = differences.Count;
-            if (differences.Count == 0)
-                return offset;
+            offset = startOffset;
+            scale = startScale;
+            residual = 0;
+            if (xs.Count < MIN_NOTES || !FitTrimmed(xs, ys, out double slope, out double intercept, out residual))
+                return false;
 
-            differences.Sort();
-            return offset + differences[differences.Count / 2];
+            if (Math.Abs(startScale + slope - 1) > MAX_SPEED_ERROR)
+            {
+                // Implausible speed difference: keep a plain offset instead
+                offset = startOffset + Median(ys);
+                return true;
+            }
+
+            offset = startOffset + intercept;
+            scale = startScale + slope;
+            return true;
+        }
+
+        /// <summary>Least-squares line, refitted three times without points far from it.</summary>
+        private static bool FitTrimmed(List<double> xs, List<double> ys, out double slope, out double intercept,
+            out double residual)
+        {
+            xs = new List<double>(xs);
+            ys = new List<double>(ys);
+            slope = 0;
+            intercept = 0;
+            residual = 0;
+            for (int pass = 0; pass < 4; pass++)
+            {
+                FitLine(xs, ys, out slope, out intercept);
+                residual = StandardDeviation(xs, ys, slope, intercept);
+                if (pass == 3)
+                    break;
+
+                double limit = 2.5 * residual + 0.005;
+                for (int i = xs.Count - 1; i >= 0; i--)
+                {
+                    if (Math.Abs(ys[i] - (slope * xs[i] + intercept)) > limit)
+                    {
+                        xs.RemoveAt(i);
+                        ys.RemoveAt(i);
+                    }
+                }
+                if (xs.Count < MIN_NOTES)
+                    return false;
+            }
+            return true;
+        }
+
+        private static void FitLine(List<double> xs, List<double> ys, out double slope, out double intercept)
+        {
+            double mx = 0, my = 0;
+            for (int i = 0; i < xs.Count; i++) { mx += xs[i]; my += ys[i]; }
+            mx /= xs.Count;
+            my /= xs.Count;
+            double sxy = 0, sxx = 0;
+            for (int i = 0; i < xs.Count; i++)
+            {
+                sxy += (xs[i] - mx) * (ys[i] - my);
+                sxx += (xs[i] - mx) * (xs[i] - mx);
+            }
+            slope = sxx > 0 ? sxy / sxx : 0;
+            intercept = my - slope * mx;
+        }
+
+        private static double StandardDeviation(List<double> xs, List<double> ys, double slope, double intercept)
+        {
+            double sum = 0;
+            for (int i = 0; i < xs.Count; i++)
+            {
+                double r = ys[i] - (slope * xs[i] + intercept);
+                sum += r * r;
+            }
+            return Math.Sqrt(sum / xs.Count);
+        }
+
+        private static double Median(List<double> values)
+        {
+            var sorted = new List<double>(values);
+            sorted.Sort();
+            return sorted[sorted.Count / 2];
+        }
+
+        private static double NearestDifference(List<double> reference, double target)
+        {
+            int index = LowerBound(reference, target);
+            double best = double.MaxValue;
+            for (int i = Math.Max(0, index - 1); i <= Math.Min(reference.Count - 1, index); i++)
+            {
+                double difference = reference[i] - target;
+                if (Math.Abs(difference) < Math.Abs(best))
+                    best = difference;
+            }
+            return best;
+        }
+
+        private static int LowerBound(List<double> values, double target)
+        {
+            int low = 0, high = values.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (values[mid] < target)
+                    low = mid + 1;
+                else
+                    high = mid;
+            }
+            return low;
         }
     }
 }
