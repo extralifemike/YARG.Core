@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Text;
 using YARG.Core.Chart;
@@ -9,6 +9,8 @@ using YARG.Core.Engine.Guitar;
 using YARG.Core.Engine.Guitar.Engines;
 using YARG.Core.Engine.Keys.Engines;
 using YARG.Core.Engine.Keys;
+using YARG.Core.Engine.ProGuitar;
+using YARG.Core.Engine.ProGuitar.Engines;
 using YARG.Core.Engine.Vocals;
 using YARG.Core.Engine.Vocals.Engines;
 using YARG.Core.Game;
@@ -258,6 +260,14 @@ namespace YARG.Core.Replays.Analyzer
                     manager.Register((DrumsEngine)engine, notes, _chart, rockMeterPreset);
                     break;
                 }
+                case GameMode.ProGuitar:
+                {
+                    var notes = _chart.GetProGuitarTrack(profile.CurrentInstrument)
+                        .GetDifficulty(profile.CurrentDifficulty).Clone();
+                    profile.ApplyModifiers(notes, _chart.SyncTrack);
+                    manager.Register((ProGuitarEngine)engine, notes, _chart, rockMeterPreset);
+                    break;
+                }
                 case GameMode.ProKeys:
                 {
                     if (profile.CurrentInstrument is Instrument.ProKeys) // Pro Keys
@@ -370,6 +380,25 @@ namespace YARG.Core.Replays.Analyzer
                         (DrumsEngineParameters) parameters,
                         profile.IsBot,
                         profile.GameMode is GameMode.EliteDrums);
+                }
+                case GameMode.ProGuitar:
+                {
+                    var notes = _chart.GetProGuitarTrack(profile.CurrentInstrument)
+                        .GetDifficulty(profile.CurrentDifficulty).Clone();
+                    profile.ApplyModifiers(notes, _chart.SyncTrack);
+                    foreach (var note in notes.Notes)
+                    {
+                        foreach (var subNote in note.AllNotes)
+                        {
+                            subNote.ResetNoteState();
+                        }
+                    }
+
+                    return new YargProGuitarEngine(
+                        notes,
+                        _chart.SyncTrack,
+                        (GuitarEngineParameters) parameters,
+                        profile.IsBot);
                 }
                 case GameMode.ProKeys:
                 {
