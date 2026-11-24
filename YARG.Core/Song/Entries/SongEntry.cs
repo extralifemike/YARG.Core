@@ -76,6 +76,15 @@ namespace YARG.Core.Song
 
         protected SongMetadata _metadata = SongMetadata.Default;
         protected AvailableParts _parts = AvailableParts.Default;
+
+        // Pro guitar/bass provided by a linked real guitar chart (realguitar.json). Deliberately not cached:
+        // the link file is checked whenever the entry is scanned or read from the cache, so adding or removing
+        // a link takes effect on the next launch without a rescan.
+        protected PartValues _linkedProGuitar = PartValues.Default;
+        protected PartValues _linkedProBass = PartValues.Default;
+
+        /// <summary>Whether pro guitar or pro bass comes from a linked real guitar chart.</summary>
+        public bool HasRealGuitarLink => _linkedProGuitar.IsActive() || _linkedProBass.IsActive();
         protected HashWrapper _hash = default;
         protected LoaderSettings _settings = LoaderSettings.Default;
         protected string _parsedYear = string.Empty;
@@ -249,9 +258,9 @@ namespace YARG.Core.Song
                     Instrument.EliteDrums => _parts.EliteDrums,
 
                     Instrument.ProGuitar_17Fret => _parts.ProGuitar_17Fret,
-                    Instrument.ProGuitar_22Fret => _parts.ProGuitar_22Fret,
+                    Instrument.ProGuitar_22Fret => _parts.ProGuitar_22Fret.IsActive() ? _parts.ProGuitar_22Fret : _linkedProGuitar,
                     Instrument.ProBass_17Fret => _parts.ProBass_17Fret,
-                    Instrument.ProBass_22Fret => _parts.ProBass_22Fret,
+                    Instrument.ProBass_22Fret => _parts.ProBass_22Fret.IsActive() ? _parts.ProBass_22Fret : _linkedProBass,
 
                     Instrument.ProKeys => _parts.ProKeys,
 
@@ -289,9 +298,9 @@ namespace YARG.Core.Song
                 Instrument.EliteDrums => _parts.EliteDrums.IsActive(),
 
                 Instrument.ProGuitar_17Fret => _parts.ProGuitar_17Fret.IsActive(),
-                Instrument.ProGuitar_22Fret => _parts.ProGuitar_22Fret.IsActive(),
+                Instrument.ProGuitar_22Fret => _parts.ProGuitar_22Fret.IsActive() || _linkedProGuitar.IsActive(),
                 Instrument.ProBass_17Fret => _parts.ProBass_17Fret.IsActive(),
-                Instrument.ProBass_22Fret => _parts.ProBass_22Fret.IsActive(),
+                Instrument.ProBass_22Fret => _parts.ProBass_22Fret.IsActive() || _linkedProBass.IsActive(),
 
                 Instrument.ProKeys => _parts.ProKeys.IsActive(),
 

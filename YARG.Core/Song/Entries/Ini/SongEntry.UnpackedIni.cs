@@ -10,6 +10,8 @@ using YARG.Core.Venue;
 using System.Linq;
 using YARG.Core.Logging;
 using YARG.Core.Extensions;
+using YARG.Core.Chart;
+using YARG.Core.Chart.RealGuitar;
 
 namespace YARG.Core.Song
 {
@@ -334,6 +336,51 @@ namespace YARG.Core.Song
         }
         #nullable restore
 
+        /// <summary>Marks pro guitar/bass as available if the folder links a real guitar chart.</summary>
+        private void RefreshRealGuitarLink()
+        {
+            _linkedProGuitar = PartValues.Default;
+            _linkedProBass = PartValues.Default;
+
+            var link = RealGuitarLink.TryLoad(_location);
+            if (link == null)
+            {
+                return;
+            }
+
+            // Every difficulty is built from the arrangement's dynamic difficulty levels
+            if (link.HasGuitar && !_parts.ProGuitar_22Fret.IsActive())
+            {
+                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
+                {
+                    _linkedProGuitar.ActivateDifficulty(difficulty);
+                }
+            }
+
+            if (link.HasBass && !_parts.ProBass_22Fret.IsActive())
+            {
+                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
+                {
+                    _linkedProBass.ActivateDifficulty(difficulty);
+                }
+            }
+        }
+
+        protected override void ApplyLinkedCharts(SongChart chart)
+        {
+            if (!HasRealGuitarLink)
+            {
+                return;
+            }
+
+            // Re-read the link: its offset may have been set since the entry was scanned
+            var link = RealGuitarLink.TryLoad(_location);
+            if (link != null)
+            {
+                RealGuitarLinker.Apply(chart, link);
+            }
+        }
+
         private Dictionary<string, string> GetSubFiles()
         {
             Dictionary<string, string> files = new(StringComparer.OrdinalIgnoreCase);
@@ -431,7 +478,13 @@ namespace YARG.Core.Song
             var file = ultraStarChart?.Data ?? ownedFile!;
 
             var result = ScanChart(entry, file, iniModifiers, collection, ultraStarChart?.Header, duetChart);
-            return result == ScanResult.Success ? entry : new ScanUnexpected(result);
+            if (result != ScanResult.Success)
+            {
+                return new ScanUnexpected(result);
+            }
+
+            entry.RefreshRealGuitarLink();
+            return entry;
         }
 
         public static UnpackedIniEntry? TryDeserialize(string baseDirectory, ref FixedArrayStream stream, CacheReadStrings strings)
@@ -468,6 +521,7 @@ namespace YARG.Core.Song
 
             var entry = new UnpackedIniEntry(directory, in chartLastWrite, in iniLastWrite, chart.Format, chartFileName, in ultraStar);
             entry.Deserialize(ref stream, strings);
+            entry.RefreshRealGuitarLink();
             return entry;
         }
 
@@ -483,6 +537,7 @@ namespace YARG.Core.Song
 
             var entry = new UnpackedIniEntry(directory, in chartLastWrite, in iniLastWrite, chart.Format, chartFileName, in ultraStar);
             entry.Deserialize(ref stream, strings);
+            entry.RefreshRealGuitarLink();
             return entry;
         }
     }

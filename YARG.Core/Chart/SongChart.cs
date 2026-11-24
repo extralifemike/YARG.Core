@@ -26,6 +26,11 @@ namespace YARG.Core.Chart
         public List<CrowdEvent> CrowdEvents { get; set; } = new();
 
         public SyncTrack SyncTrack { get; set; }
+
+        /// <summary>
+        /// Set when pro guitar/bass came from a linked real guitar chart (see <see cref="RealGuitar.RealGuitarLink"/>).
+        /// </summary>
+        public RealGuitar.RealGuitarChartInfo? RealGuitar { get; set; }
         public VenueTrack VenueTrack { get; set; } = new();
         public LyricsTrack Lyrics { get; set; } = new();
 

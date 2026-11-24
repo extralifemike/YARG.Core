@@ -140,6 +140,19 @@ namespace YARG.Core.Song
 
         public override SongChart? LoadChart()
         {
+            var chart = LoadBaseChart();
+            if (chart != null)
+            {
+                ApplyLinkedCharts(chart);
+            }
+            return chart;
+        }
+
+        /// <summary>Adds charts linked from outside the song's own files (e.g. real guitar). None by default.</summary>
+        protected virtual void ApplyLinkedCharts(SongChart chart) { }
+
+        private SongChart? LoadBaseChart()
+        {
             using var data = GetChartData(_chartFileName);
 
             if (data == null)
