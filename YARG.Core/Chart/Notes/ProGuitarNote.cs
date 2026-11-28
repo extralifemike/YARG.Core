@@ -29,15 +29,36 @@ namespace YARG.Core.Chart
         public bool IsBend          => (ProFlags & ProGuitarNoteFlags.Bend) != 0;
         public bool IsSlide         => (ProFlags & ProGuitarNoteFlags.Slide) != 0;
         public bool IsVibrato       => (ProFlags & ProGuitarNoteFlags.Vibrato) != 0;
+        public bool IsPullOff       => (ProFlags & ProGuitarNoteFlags.PullOff) != 0;
 
         /// <summary>Destination fret of a slide, or -1 if the note does not slide.</summary>
         public int SlideToFret { get; set; } = -1;
+
+        /// <summary>
+        /// When the slide starts and lands (absolute seconds). 0 for both means it slides over the whole note.
+        /// A note that is held, then slides, then held at the new fret has the slide in the middle.
+        /// </summary>
+        public double SlideStartTime { get; set; }
+        public double SlideEndTime { get; set; }
 
         /// <summary>Largest bend in the note, in whole-tone steps (0.5 = half step).</summary>
         public float BendSteps { get; set; }
 
         /// <summary>The name of the chord this note belongs to, if the source chart provides one.</summary>
         public string ChordName { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Where the fretting hand sits for this note (Rocksmith's anchor): the fret under the index finger and
+        /// how many frets the hand covers. 0 when the chart doesn't say.
+        /// </summary>
+        public int AnchorFret { get; set; }
+        public int AnchorWidth { get; set; }
+
+        /// <summary>
+        /// For chords: the time the chord shape is released (Rocksmith's hand shape), drawn as a held shape.
+        /// Display only; it is not scored like a sustain. 0 if the chord isn't held.
+        /// </summary>
+        public double HandShapeEnd { get; set; }
 
         public ProGuitarNote(ProGuitarString proString, int proFret, ProGuitarNoteType type, ProGuitarNoteFlags proFlags,
             NoteFlags flags, double time, double timeLength, uint tick, uint tickLength)
@@ -65,8 +86,20 @@ namespace YARG.Core.Chart
             ProFlags = _proFlags = other._proFlags;
 
             SlideToFret = other.SlideToFret;
+            SlideStartTime = other.SlideStartTime;
+            SlideEndTime = other.SlideEndTime;
             BendSteps = other.BendSteps;
             ChordName = other.ChordName;
+            AnchorFret = other.AnchorFret;
+            AnchorWidth = other.AnchorWidth;
+            HandShapeEnd = other.HandShapeEnd;
+        }
+
+        /// <summary>Adds technique flags that are part of the chart (kept when the note is reset).</summary>
+        public void AddProFlags(ProGuitarNoteFlags flags)
+        {
+            _proFlags |= flags;
+            ProFlags |= flags;
         }
 
         public override void AddChildNote(ProGuitarNote note)
@@ -138,5 +171,8 @@ namespace YARG.Core.Chart
 
         /// <summary>Displayed but not scored.</summary>
         Unscored       = 1 << 14,
+
+        /// <summary>A HOPO played by pulling off (rather than hammering on).</summary>
+        PullOff        = 1 << 15,
     }
 }

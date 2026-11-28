@@ -82,9 +82,11 @@ namespace YARG.Core.Song
         // a link takes effect on the next launch without a rescan.
         protected PartValues _linkedProGuitar = PartValues.Default;
         protected PartValues _linkedProBass = PartValues.Default;
+        protected PartValues _linkedProGuitarRhythm = PartValues.Default;
 
         /// <summary>Whether pro guitar or pro bass comes from a linked real guitar chart.</summary>
-        public bool HasRealGuitarLink => _linkedProGuitar.IsActive() || _linkedProBass.IsActive();
+        public bool HasRealGuitarLink => _linkedProGuitar.IsActive() || _linkedProBass.IsActive()
+            || _linkedProGuitarRhythm.IsActive();
         protected HashWrapper _hash = default;
         protected LoaderSettings _settings = LoaderSettings.Default;
         protected string _parsedYear = string.Empty;
@@ -257,7 +259,7 @@ namespace YARG.Core.Song
 
                     Instrument.EliteDrums => _parts.EliteDrums,
 
-                    Instrument.ProGuitar_17Fret => _parts.ProGuitar_17Fret,
+                    Instrument.ProGuitar_17Fret => _parts.ProGuitar_17Fret.IsActive() ? _parts.ProGuitar_17Fret : _linkedProGuitarRhythm,
                     Instrument.ProGuitar_22Fret => _parts.ProGuitar_22Fret.IsActive() ? _parts.ProGuitar_22Fret : _linkedProGuitar,
                     Instrument.ProBass_17Fret => _parts.ProBass_17Fret,
                     Instrument.ProBass_22Fret => _parts.ProBass_22Fret.IsActive() ? _parts.ProBass_22Fret : _linkedProBass,
@@ -297,7 +299,7 @@ namespace YARG.Core.Song
 
                 Instrument.EliteDrums => _parts.EliteDrums.IsActive(),
 
-                Instrument.ProGuitar_17Fret => _parts.ProGuitar_17Fret.IsActive(),
+                Instrument.ProGuitar_17Fret => _parts.ProGuitar_17Fret.IsActive() || _linkedProGuitarRhythm.IsActive(),
                 Instrument.ProGuitar_22Fret => _parts.ProGuitar_22Fret.IsActive() || _linkedProGuitar.IsActive(),
                 Instrument.ProBass_17Fret => _parts.ProBass_17Fret.IsActive(),
                 Instrument.ProBass_22Fret => _parts.ProBass_22Fret.IsActive() || _linkedProBass.IsActive(),

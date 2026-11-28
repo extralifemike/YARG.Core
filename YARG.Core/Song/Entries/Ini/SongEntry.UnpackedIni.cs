@@ -341,10 +341,12 @@ namespace YARG.Core.Song
         {
             _linkedProGuitar = PartValues.Default;
             _linkedProBass = PartValues.Default;
+            _linkedProGuitarRhythm = PartValues.Default;
 
             var link = RealGuitarLink.TryLoad(_location);
-            if (link == null)
+            if (link == null || !RealGuitarArrangementFile.IsArrangementFile(link.SourcePath))
             {
+                // No link, or an old Rocksmith CDLC link (no longer supported)
                 return;
             }
 
@@ -354,6 +356,14 @@ namespace YARG.Core.Song
                 foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
                 {
                     _linkedProGuitar.ActivateDifficulty(difficulty);
+                }
+            }
+
+            if (link.HasRhythm && !_parts.ProGuitar_17Fret.IsActive())
+            {
+                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
+                {
+                    _linkedProGuitarRhythm.ActivateDifficulty(difficulty);
                 }
             }
 

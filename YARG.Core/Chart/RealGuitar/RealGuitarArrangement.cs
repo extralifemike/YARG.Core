@@ -36,6 +36,11 @@ namespace YARG.Core.Chart.RealGuitar
         Pop            = 1u << 14,
         /// <summary>Shown in the chart but not scored by the source game.</summary>
         Ignore         = 1u << 15,
+        /// <summary>
+        /// Continues the previous note on the same string without a new pick (Rocksmith's linkNext): the
+        /// note a slide lands on, or a held note carried on. Merged into that note, not played again.
+        /// </summary>
+        Linked         = 1u << 16,
     }
 
     /// <summary>A single fretted (or open) string.</summary>
@@ -59,6 +64,16 @@ namespace YARG.Core.Chart.RealGuitar
         public double Sustain;
         public string ChordName = string.Empty;
         public bool IsArpeggio;
+
+        /// <summary>
+        /// Where the fretting hand sits for this event: the lowest fret under the index finger, and how many
+        /// frets the hand covers (usually 4). 0 if the chart doesn't say.
+        /// </summary>
+        public int AnchorFret;
+        public int AnchorWidth;
+
+        /// <summary>For chords: when the chord shape is released (Rocksmith's hand shape). 0 if not held.</summary>
+        public double HandShapeEnd;
         public readonly List<RealGuitarNote> Notes = new();
 
         public bool IsChord => Notes.Count > 1;

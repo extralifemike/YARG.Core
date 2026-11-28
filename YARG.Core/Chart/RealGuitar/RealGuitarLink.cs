@@ -7,46 +7,47 @@ using YARG.Core.Logging;
 namespace YARG.Core.Chart.RealGuitar
 {
     /// <summary>
-    /// The contents of a song folder's <c>realguitar.json</c>: links a YARG song to an external real guitar
-    /// chart (a Rocksmith CDLC .psarc) and says which arrangement plays which pro guitar part.
+    /// The contents of a song folder's <c>realguitar.json</c>: links a YARG song to its real guitar chart (a
+    /// chart file made from a Guitar Pro tab by the Guitar Pro Linker) and says which arrangement plays which
+    /// pro guitar part.
     /// </summary>
     /// <example>
     /// <code>
     /// {
-    ///   "source": "D:/Rocksmith CDLC/4-Non-Blondes_Whats-Up_v4_p.psarc",
+    ///   "source": "realguitar-tab.json",
     ///   "guitar": "Lead",
+    ///   "rhythm": "Rhythm",
     ///   "bass": "Bass",
-    ///   "offset": "auto",
-    ///   "timeScale": 1.0
+    ///   "offset": 0
     /// }
     /// </code>
-    /// <c>source</c> may be absolute or relative to the song folder. <c>guitar</c> and <c>bass</c> name an
-    /// arrangement (Lead, Rhythm, Combo, Bass, or the CDLC's own arrangement name), or are left out.
-    /// <c>offset</c> is the number of seconds added to the CDLC's times to line them up with the YARG song's
-    /// audio, or "auto" to work it out on the next load (the result is then written back here). <c>timeScale</c>
-    /// corrects a slight speed difference between the CDLC's audio and the song's: YARG time = CDLC time × timeScale
-    /// + offset. It is optional (1 = same speed) and is set together with an automatic offset.
+    /// <c>source</c> may be absolute or relative to the song folder. <c>guitar</c> (lead), <c>rhythm</c> and
+    /// <c>bass</c> name an arrangement in it (Lead, Rhythm, Bass), or are left out. <c>offset</c> is seconds added
+    /// to the chart's times (the linker times charts to the song, so 0).
     /// </example>
     public sealed class RealGuitarLink
     {
         public const string FILE_NAME = "realguitar.json";
 
-        /// <summary>Path to the CDLC, as written in the file.</summary>
+        /// <summary>Path to the chart file, as written in the link.</summary>
         public string Source = string.Empty;
 
         /// <summary>Arrangement for pro guitar, or null.</summary>
         public string? Guitar;
 
+        /// <summary>Arrangement for rhythm guitar (played on the 17-fret pro guitar slot), or null.</summary>
+        public string? Rhythm;
+
         /// <summary>Arrangement for pro bass, or null.</summary>
         public string? Bass;
 
-        /// <summary>Seconds added to every (scaled) CDLC time. Null means "auto".</summary>
+        /// <summary>Seconds added to every chart time.</summary>
         public double? Offset;
 
         /// <summary>Speed correction, see the class remarks. 1 = same speed.</summary>
         public double TimeScale = 1;
 
-        /// <summary>How confident the last automatic sync was (0..1), for information only.</summary>
+        /// <summary>How well the tab lined up with the song when it was linked (0..1), for information only.</summary>
         public double? AutoOffsetConfidence;
 
         /// <summary>The folder the link file lives in.</summary>
@@ -54,8 +55,9 @@ namespace YARG.Core.Chart.RealGuitar
 
         public bool HasGuitar => !string.IsNullOrEmpty(Guitar);
         public bool HasBass => !string.IsNullOrEmpty(Bass);
+        public bool HasRhythm => !string.IsNullOrEmpty(Rhythm);
 
-        /// <summary>The CDLC path resolved against the song folder.</summary>
+        /// <summary>The chart file's path resolved against the song folder.</summary>
         public string SourcePath => Path.IsPathRooted(Source) ? Source : Path.GetFullPath(Path.Combine(SongFolder, Source));
 
         public static string GetPath(string songFolder) => Path.Combine(songFolder, FILE_NAME);
@@ -79,6 +81,7 @@ namespace YARG.Core.Chart.RealGuitar
                     Source = (string?) root["source"] ?? string.Empty,
                     Guitar = (string?) root["guitar"],
                     Bass = (string?) root["bass"],
+                    Rhythm = (string?) root["rhythm"],
                     AutoOffsetConfidence = (double?) root["autoOffsetConfidence"],
                     TimeScale = (double?) root["timeScale"] ?? 1,
                 };
@@ -89,9 +92,9 @@ namespace YARG.Core.Chart.RealGuitar
                 if (offset != null && offset.Type is JTokenType.Float or JTokenType.Integer)
                     link.Offset = (double) offset;
 
-                if (link.Source.Length == 0 || (!link.HasGuitar && !link.HasBass))
+                if (link.Source.Length == 0 || (!link.HasGuitar && !link.HasBass && !link.HasRhythm))
                 {
-                    YargLogger.LogWarning($"{path} needs a source and at least one of guitar or bass. Ignoring it.");
+                    YargLogger.LogWarning($"{path} needs a source and at least one of guitar, rhythm or bass. Ignoring it.");
                     return null;
                 }
 
@@ -112,6 +115,8 @@ namespace YARG.Core.Chart.RealGuitar
             };
             if (HasGuitar)
                 root["guitar"] = Guitar;
+            if (HasRhythm)
+                root["rhythm"] = Rhythm;
             if (HasBass)
                 root["bass"] = Bass;
             root["offset"] = Offset.HasValue ? new JValue(Math.Round(Offset.Value, 4)) : new JValue("auto");

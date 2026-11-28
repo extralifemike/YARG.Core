@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        Guitar Pro Linker: turns a Guitar Pro tab (.gp, .gpx, .gp5, .gp4, .gp3) into a Real Guitar chart for a
+        YARG / Clone Hero song you already have, synced to the song's own chart. Can browse GProTab.net.
+    -->
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <TargetFramework>net8.0-windows</TargetFramework>
+        <UseWindowsForms>true</UseWindowsForms>
+        <RollForward>Major</RollForward>
+        <Nullable>enable</Nullable>
+        <LangVersion>10</LangVersion>
+        <AssemblyName>GuitarProLinker</AssemblyName>
+        <RootNamespace>GuitarProLinker</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="..\RealGuitarShared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+        <!-- The old Rocksmith CDLC workflow, if remove-cdlc.ps1 hasn't been run yet -->
+        <Compile Remove="..\RealGuitarShared\RealGuitarWorkflow.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\YARG.Core\YARG.Core.csproj" />
+    </ItemGroup>
+
+</Project>

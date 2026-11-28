@@ -15,6 +15,7 @@ namespace YARG.Core.Chart.RealGuitar
         public static readonly IReadOnlyDictionary<Difficulty, double> DifficultyFractions =
             new Dictionary<Difficulty, double>
             {
+                { Difficulty.Beginner, 0.0 },
                 { Difficulty.Easy, 0.25 },
                 { Difficulty.Medium, 0.5 },
                 { Difficulty.Hard, 0.75 },
@@ -71,11 +72,25 @@ namespace YARG.Core.Chart.RealGuitar
                     tickLength = syncTrack.TimeToTick(time + timeLength) - tick;
                 }
 
-                var type = GetNoteType(ev.Notes[0].Techniques);
+                // Notes linked to the one before them on their string (a slide's landing note, a held note carried
+                // on) extend that note instead of being played again
+                var played = new List<RealGuitarNote>(ev.Notes.Count);
+                foreach (var source in ev.Notes)
+                {
+                    if ((source.Techniques & RealGuitarTechnique.Linked) == 0 ||
+                        !MergeIntoPrevious(notes, source, time, timeLength, syncTrack))
+                    {
+                        played.Add(source);
+                    }
+                }
+                if (played.Count == 0)
+                    continue;
+
+                var type = GetNoteType(played[0].Techniques);
 
                 // Separate notes struck at the same moment (double stops written as single notes) form one chord
                 ProGuitarNote? parent = notes.Count > 0 && notes[^1].Tick == tick ? notes[^1] : null;
-                foreach (var source in ev.Notes)
+                foreach (var source in played)
                 {
                     var note = new ProGuitarNote(source.String, source.Fret, type, ConvertTechniques(source.Techniques),
                         NoteFlags.None, time, timeLength, tick, tickLength)
@@ -83,6 +98,9 @@ namespace YARG.Core.Chart.RealGuitar
                         SlideToFret = source.SlideToFret,
                         BendSteps = source.BendSteps,
                         ChordName = ev.ChordName,
+                        AnchorFret = ev.AnchorFret,
+                        AnchorWidth = ev.AnchorWidth,
+                        HandShapeEnd = ev.HandShapeEnd > 0 ? ev.HandShapeEnd * timeScale + timeOffset : 0,
                     };
 
                     if (parent == null)
@@ -95,6 +113,18 @@ namespace YARG.Core.Chart.RealGuitar
                         note.PreviousNote = parent.PreviousNote;
                         parent.AddChildNote(note);
                     }
+                }
+            }
+
+            // A held chord shape lasts until the next note at most (repeated strums restart it)
+            for (int i = 0; i < notes.Count - 1; i++)
+            {
+                var chord = notes[i];
+                if (chord.HandShapeEnd > 0 && chord.HandShapeEnd > notes[i + 1].Time)
+                {
+                    double end = notes[i + 1].Time;
+                    foreach (var note in chord.AllNotes)
+                        note.HandShapeEnd = end;
                 }
             }
 
@@ -118,6 +148,61 @@ namespace YARG.Core.Chart.RealGuitar
 
             return new InstrumentDifficulty<ProGuitarNote>(instrument, difficulty, notes, phrases,
                 new List<TextEvent>());
+        }
+
+        /// <summary>
+        /// Extends the latest note on <paramref name="source"/>'s string to cover a note linked to it. Returns false
+        /// if there's no such note still ringing (then the linked note is played as a note of its own).
+        /// </summary>
+        private static bool MergeIntoPrevious(List<ProGuitarNote> notes, RealGuitarNote source, double time,
+            double timeLength, SyncTrack syncTrack)
+        {
+            ProGuitarNote? previous = null;
+            for (int i = notes.Count - 1; i >= 0 && previous == null; i--)
+            {
+                if (notes[i].Time >= time - 0.001)
+                    continue;
+                foreach (var note in notes[i].AllNotes)
+                {
+                    if (note.String == source.String)
+                    {
+                        previous = note;
+                        break;
+                    }
+                }
+                // Only look back a little: anything older has long been let go of
+                if (time - notes[i].Time > 4)
+                    break;
+            }
+            if (previous == null || previous.Time + previous.TimeLength < time - 0.1)
+                return false;
+
+            // A slide on the earlier note happens over its own length, landing where this note starts
+            if (previous.SlideToFret >= 0 && previous.SlideEndTime <= 0)
+            {
+                previous.SlideStartTime = previous.Time;
+                previous.SlideEndTime = Math.Max(time, previous.Time + 0.01);
+            }
+
+            // A slide on this note slides the held note from here
+            if (source.SlideToFret >= 0)
+            {
+                previous.SlideToFret = source.SlideToFret;
+                previous.SlideStartTime = time;
+                previous.SlideEndTime = time + Math.Max(timeLength, 0.01);
+                previous.AddProFlags(ConvertTechniques(source.Techniques) &
+                    (ProGuitarNoteFlags.Slide | ProGuitarNoteFlags.UnpitchedSlide));
+            }
+
+            // Bends and vibrato on the held part show on the note
+            previous.AddProFlags(ConvertTechniques(source.Techniques) &
+                (ProGuitarNoteFlags.Bend | ProGuitarNoteFlags.Vibrato));
+            previous.BendSteps = Math.Max(previous.BendSteps, source.BendSteps);
+
+            double end = Math.Max(previous.Time + previous.TimeLength, time + timeLength);
+            previous.TimeLength = end - previous.Time;
+            previous.TickLength = syncTrack.TimeToTick(end) - previous.Tick;
+            return true;
         }
 
         private static void LinkParent(List<ProGuitarNote> notes, ProGuitarNote note)
@@ -175,6 +260,7 @@ namespace YARG.Core.Chart.RealGuitar
             if ((t & RealGuitarTechnique.Harmonic) != 0)       flags |= ProGuitarNoteFlags.Harmonic;
             if ((t & RealGuitarTechnique.PinchHarmonic) != 0)  flags |= ProGuitarNoteFlags.PinchHarmonic;
             if ((t & RealGuitarTechnique.Bend) != 0)           flags |= ProGuitarNoteFlags.Bend;
+            if ((t & RealGuitarTechnique.PullOff) != 0)        flags |= ProGuitarNoteFlags.PullOff;
             if ((t & RealGuitarTechnique.Slide) != 0)          flags |= ProGuitarNoteFlags.Slide;
             if ((t & RealGuitarTechnique.UnpitchedSlide) != 0) flags |= ProGuitarNoteFlags.UnpitchedSlide;
             if ((t & RealGuitarTechnique.Vibrato) != 0)        flags |= ProGuitarNoteFlags.Vibrato;
