@@ -46,6 +46,8 @@ namespace GuitarProLinker
         };
         private string? _tabPath;
         private GpSong? _tab;
+        // A chart with its own timing (feedpak), loaded in place of a tab
+        private ArrangementLinking.Loaded? _loaded;
         private List<TabTrackInfo> _tracks = new();
 
         // GProTab
@@ -294,7 +296,7 @@ namespace GuitarProLinker
                     return;
                 foreach (var path in paths)
                 {
-                    if (File.Exists(path))
+                    if (File.Exists(path) || ArrangementLinking.CanRead(path))
                         LoadTab(path);
                     else if (Directory.Exists(path))
                         SelectSongFolder(path);
@@ -420,7 +422,7 @@ namespace GuitarProLinker
         {
             using var dialog = new OpenFileDialog
             {
-                Filter = "Guitar Pro files|*.gp;*.gpx;*.gp5;*.gp4;*.gp3|All files|*.*",
+                Filter = "Guitar Pro tabs and feedpaks|*.gp;*.gpx;*.gp5;*.gp4;*.gp3;*.feedpak|All files|*.*",
                 InitialDirectory = Directory.Exists(_settings.DownloadsFolder) ? _settings.DownloadsFolder : "",
             };
             if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -429,10 +431,16 @@ namespace GuitarProLinker
 
         private void LoadTab(string path)
         {
+            if (ArrangementLinking.CanRead(path))
+            {
+                LoadArrangements(path);
+                return;
+            }
             try
             {
                 var song = GuitarProFile.Load(path);
                 _tab = song;
+                _loaded = null;
                 _tabPath = path;
                 _tracks = GuitarProLinking.DescribeTracks(song);
                 _tabLabel.Text = $"{Path.GetFileName(path)}\n" +
@@ -457,6 +465,37 @@ namespace GuitarProLinker
             catch (Exception ex)
             {
                 Log($"Couldn't open {Path.GetFileName(path)}: {ex.Message}");
+            }
+        }
+
+        /// <summary>A chart that has its own timing (a feedpak): its parts go in the same track list.</summary>
+        private void LoadArrangements(string path)
+        {
+            try
+            {
+                var loaded = ArrangementLinking.Load(path);
+                _loaded = loaded;
+                _tab = null;
+                _tabPath = path;
+                _tracks = ArrangementLinking.Describe(loaded);
+                _tabLabel.Text = $"{Path.GetFileName(path.TrimEnd('\\', '/'))}\n" +
+                    (loaded.Title.Length > 0 ? loaded.Title : "(untitled)") + (loaded.Artist.Length > 0 ? " — " + loaded.Artist : "") +
+                    $", {loaded.Arrangements.Count} parts";
+
+                _trackGrid.Rows.Clear();
+                foreach (var t in _tracks)
+                    _trackGrid.Rows.Add(t.Name, t.Tuning, t.Notes, RoleText(t.Role));
+                ShowPage(0);
+                Log($"Opened {Path.GetFileName(path.TrimEnd('\\', '/'))}: " + string.Join(", ",
+                    _tracks.Where(t => t.Role != TabRole.None).Select(t => $"{t.Role} = \"{t.Name}\"")));
+                foreach (var warning in loaded.Warnings) Log("Note: " + warning);
+
+                if (SelectedSong() == null && loaded.Title.Length > 0)
+                    _songFilter.Text = loaded.Title;
+            }
+            catch (Exception ex)
+            {
+                Log($"Couldn't open {Path.GetFileName(path.TrimEnd('\\', '/'))}: {ex.Message}");
             }
         }
 
@@ -494,7 +533,7 @@ namespace GuitarProLinker
             if (_busy) return;
             var song = SelectedSong();
             if (song == null) { Log("Pick the song on the left first."); return; }
-            if (_tab == null || _tabPath == null) { Log("Open or drop a Guitar Pro tab first."); return; }
+            if ((_tab == null && _loaded == null) || _tabPath == null) { Log("Open or drop a Guitar Pro tab first."); return; }
             if (!_trackGrid.EndEdit() || !ReadRoles()) return;
 
             string? existing = GuitarProLinking.ExistingSource(song.Path);
@@ -512,18 +551,22 @@ namespace GuitarProLinker
             {
                 Log($"Lining \"{Path.GetFileName(_tabPath)}\" up with {song.Artist} — {song.Title}…");
                 var tab = _tab;
+                var loaded = _loaded;
                 var path = _tabPath;
                 var tracks = _tracks;
-                var result = await Task.Run(() => GuitarProLinking.Link(song.Path, path, tab, tracks, false));
-                if (!result.Saved && result.Alignment != null && result.Alignment.Confidence < GuitarProLinking.GOOD_CONFIDENCE)
+                TabLinkResult Run(bool saveAnyway) => loaded != null
+                    ? ArrangementLinking.Link(song.Path, loaded, tracks, saveAnyway)
+                    : GuitarProLinking.Link(song.Path, path, tab!, tracks, saveAnyway);
+                var result = await Task.Run(() => Run(false));
+                if (!result.Saved && result.Confidence is double confidence && confidence < result.GoodConfidence)
                 {
                     ShowResult(result);
                     var answer = MessageBox.Show(this,
-                        $"Only {result.Alignment.Confidence:P0} of the tab lines up with this song's chart. It may be a " +
+                        $"It lines up with this song's chart with only {confidence:P0} confidence. It may be a " +
                         "different version of the song, or a very different arrangement.\n\nSave it anyway?",
                         "Doesn't line up well", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                     if (answer != DialogResult.Yes) return;
-                    result = await Task.Run(() => GuitarProLinking.Link(song.Path, path, tab, tracks, true));
+                    result = await Task.Run(() => Run(true));
                 }
                 ShowResult(result);
                 UpdateSongRow(song); // just this row, so the list keeps its scroll position
@@ -732,7 +775,8 @@ namespace GuitarProLinker
 
         private void OnDownloaded(string path)
         {
-            if (DateTime.Now > _expectDownloadUntil || !GuitarProFile.HasGuitarProExtension(path))
+            if (DateTime.Now > _expectDownloadUntil ||
+                !(GuitarProFile.HasGuitarProExtension(path) || path.EndsWith(".feedpak", StringComparison.OrdinalIgnoreCase)))
                 return;
             _expectDownloadUntil = DateTime.MinValue;
             BeginInvoke(new Action(async () =>

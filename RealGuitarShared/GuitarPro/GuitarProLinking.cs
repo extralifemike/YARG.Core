@@ -33,6 +33,9 @@ namespace RealGuitarShared
     {
         public bool Saved;
         public GuitarProAlignment? Alignment;
+        /// <summary>How well it lined up (0..1), and the least that's saved without asking.</summary>
+        public double? Confidence;
+        public double GoodConfidence = GuitarProLinking.GOOD_CONFIDENCE;
         public readonly List<string> Report = new();
         public readonly List<string> Warnings = new();
     }
@@ -173,6 +176,7 @@ namespace RealGuitarShared
             var chart = SongChart.FromFile(ParseSettings.Default, chartPath);
             var alignment = Align(song, chart, tracks);
             result.Alignment = alignment;
+            result.Confidence = alignment.Confidence;
             result.Report.Add($"Lined up with the song: {alignment.Details}. Match {alignment.Confidence:P0}.");
             double firstBar = alignment.ToSeconds(GuitarProConverter.PlayedBars(song).FirstOrDefault().Start);
             if (!double.IsNaN(firstBar))
