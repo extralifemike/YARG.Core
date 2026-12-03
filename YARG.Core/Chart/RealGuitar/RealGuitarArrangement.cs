@@ -3,8 +3,8 @@ using System.Collections.Generic;
 
 namespace YARG.Core.Chart.RealGuitar
 {
-    // Source-neutral model of a real guitar/bass arrangement. Rocksmith CDLC is converted into this
-    // first; other sources (e.g. feedBack's feedpak) can produce the same model later. Times are in
+    // Source-neutral model of a real guitar/bass arrangement. Guitar Pro tabs and other charts are
+    // converted into this. Times are in
     // seconds relative to the source chart's own audio.
 
     public enum RealGuitarArrangementType
@@ -37,7 +37,7 @@ namespace YARG.Core.Chart.RealGuitar
         /// <summary>Shown in the chart but not scored by the source game.</summary>
         Ignore         = 1u << 15,
         /// <summary>
-        /// Continues the previous note on the same string without a new pick (Rocksmith's linkNext): the
+        /// Continues the previous note on the same string without a new pick (link-next): the
         /// note a slide lands on, or a held note carried on. Merged into that note, not played again.
         /// </summary>
         Linked         = 1u << 16,
@@ -72,7 +72,7 @@ namespace YARG.Core.Chart.RealGuitar
         public int AnchorFret;
         public int AnchorWidth;
 
-        /// <summary>For chords: when the chord shape is released (Rocksmith's hand shape). 0 if not held.</summary>
+        /// <summary>For chords: when the chord shape is released (the chart's hand shape). 0 if not held.</summary>
         public double HandShapeEnd;
         public readonly List<RealGuitarNote> Notes = new();
 

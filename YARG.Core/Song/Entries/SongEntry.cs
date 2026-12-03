@@ -1,5 +1,7 @@
 ﻿using System;
 using System.IO;
+using YARG.Core.Chart;
+using YARG.Core.Chart.RealGuitar;
 using YARG.Core.Extensions;
 using YARG.Core.IO;
 
@@ -87,6 +89,82 @@ namespace YARG.Core.Song
         /// <summary>Whether pro guitar or pro bass comes from a linked real guitar chart.</summary>
         public bool HasRealGuitarLink => _linkedProGuitar.IsActive() || _linkedProBass.IsActive()
             || _linkedProGuitarRhythm.IsActive();
+
+        /// <summary>The linked chart was made from an other chart (not a Guitar Pro tab).</summary>
+        protected bool _realGuitarFromOther;
+        public bool RealGuitarFromOther => HasRealGuitarLink && _realGuitarFromOther;
+
+        /// <summary>
+        /// The folder holding this song's realguitar.json: the song folder itself, or the companion folder beside a
+        /// packed song (.sng or CON). Null for songs that can't link a real guitar chart.
+        /// </summary>
+        protected virtual string? RealGuitarLinkFolder => null;
+
+        /// <summary>Marks pro guitar/bass as available if the song links a real guitar chart.</summary>
+        protected void RefreshRealGuitarLink()
+        {
+            _linkedProGuitar = PartValues.Default;
+            _linkedProBass = PartValues.Default;
+            _linkedProGuitarRhythm = PartValues.Default;
+            _realGuitarFromOther = false;
+
+            string? folder = RealGuitarLinkFolder;
+            if (folder == null)
+            {
+                return;
+            }
+
+            var link = RealGuitarLink.TryLoad(folder);
+            if (link == null || !RealGuitarArrangementFile.IsArrangementFile(link.SourcePath))
+            {
+                // No link, or an old-style link (no longer supported)
+                return;
+            }
+            _realGuitarFromOther = !RealGuitarArrangementFile.IsGuitarProSource(
+                RealGuitarArrangementFile.ReadSource(link.SourcePath));
+
+            // Every difficulty is built from the arrangement's dynamic difficulty levels
+            if (link.HasGuitar && !_parts.ProGuitar_22Fret.IsActive())
+            {
+                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
+                {
+                    _linkedProGuitar.ActivateDifficulty(difficulty);
+                }
+            }
+
+            if (link.HasRhythm && !_parts.ProGuitar_17Fret.IsActive())
+            {
+                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
+                {
+                    _linkedProGuitarRhythm.ActivateDifficulty(difficulty);
+                }
+            }
+
+            if (link.HasBass && !_parts.ProBass_22Fret.IsActive())
+            {
+                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
+                {
+                    _linkedProBass.ActivateDifficulty(difficulty);
+                }
+            }
+        }
+
+        /// <summary>Adds the linked real guitar chart, if any, to a freshly loaded chart.</summary>
+        protected void ApplyRealGuitarLink(SongChart chart)
+        {
+            string? folder = RealGuitarLinkFolder;
+            if (!HasRealGuitarLink || folder == null)
+            {
+                return;
+            }
+
+            // Re-read the link: it may have changed since the entry was scanned
+            var link = RealGuitarLink.TryLoad(folder);
+            if (link != null)
+            {
+                RealGuitarLinker.Apply(chart, link);
+            }
+        }
         protected HashWrapper _hash = default;
         protected LoaderSettings _settings = LoaderSettings.Default;
         protected string _parsedYear = string.Empty;

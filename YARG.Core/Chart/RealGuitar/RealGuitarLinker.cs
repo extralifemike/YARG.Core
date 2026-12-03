@@ -43,7 +43,7 @@ namespace YARG.Core.Chart.RealGuitar
             if (!RealGuitarArrangementFile.IsArrangementFile(sourcePath))
             {
                 YargLogger.LogWarning($"{RealGuitarLink.GetPath(link.SongFolder)} links to {Path.GetFileName(sourcePath)}, " +
-                    "which isn't a real guitar chart file (Rocksmith CDLC links are no longer supported). " +
+                    "which isn't a real guitar chart file (old-style links are no longer supported). " +
                     "Make the chart from a Guitar Pro tab with the Guitar Pro Linker.");
                 return false;
             }

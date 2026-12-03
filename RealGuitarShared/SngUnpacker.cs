@@ -26,6 +26,72 @@ namespace RealGuitarShared
             public List<string> Files = new();
         }
 
+        /// <summary>A .sng file's song info and list of files, read without unpacking anything.</summary>
+        public sealed class Index
+        {
+            public readonly Dictionary<string, string> Metadata = new(StringComparer.OrdinalIgnoreCase);
+            public readonly List<(string Name, long Length, long Offset)> Files = new();
+            public byte[] Mask = Array.Empty<byte>();
+        }
+
+        public static Index ReadIndex(string sngPath)
+        {
+            using var stream = File.OpenRead(sngPath);
+            using var reader = new BinaryReader(stream);
+
+            var tag = reader.ReadBytes(Tag.Length);
+            for (int i = 0; i < Tag.Length; i++)
+            {
+                if (tag.Length < Tag.Length || tag[i] != Tag[i])
+                    throw new InvalidDataException($"{Path.GetFileName(sngPath)} is not a .sng package.");
+            }
+
+            reader.ReadUInt32(); // version
+            var key = reader.ReadBytes(16);
+            var index = new Index { Mask = new byte[256] };
+            for (int i = 0; i < index.Mask.Length; i++)
+                index.Mask[i] = (byte) (key[i % 16] ^ i);
+
+            reader.ReadInt64(); // metadata block size
+            ulong pairs = reader.ReadUInt64();
+            for (ulong i = 0; i < pairs; i++)
+            {
+                string name = Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadInt32()));
+                string value = Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadInt32()));
+                index.Metadata[name] = value;
+            }
+
+            reader.ReadInt64(); // file index block size
+            ulong count = reader.ReadUInt64();
+            for (ulong i = 0; i < count; i++)
+            {
+                string name = Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadByte()));
+                long length = reader.ReadInt64();
+                long offset = reader.ReadInt64();
+                index.Files.Add((name, length, offset));
+            }
+            return index;
+        }
+
+        /// <summary>Reads one file out of a .sng package.</summary>
+        public static byte[] ReadFile(string sngPath, Index index, (string Name, long Length, long Offset) file)
+        {
+            using var stream = File.OpenRead(sngPath);
+            stream.Position = file.Offset;
+            var bytes = new byte[file.Length];
+            int done = 0;
+            while (done < bytes.Length)
+            {
+                int read = stream.Read(bytes, done, bytes.Length - done);
+                if (read <= 0)
+                    throw new EndOfStreamException($"{file.Name} is cut short in {Path.GetFileName(sngPath)}.");
+                done += read;
+            }
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] ^= index.Mask[i & 0xFF];
+            return bytes;
+        }
+
         public static Result Unpack(string sngPath, string destinationFolder)
         {
             using var stream = File.OpenRead(sngPath);

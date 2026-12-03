@@ -194,6 +194,9 @@ namespace YARG.Core.Song
             _psuedoDirectory = string.Empty;
         }
 
+        protected override string? RealGuitarLinkFolder =>
+            YARG.Core.Chart.RealGuitar.RealGuitarLink.ConLinkFolder(_root.FullName, _nodeName);
+
         public static ScanExpected<RBCONEntry> Create(in RBScanParameters parameters, List<CONFileListing> listings, Stream stream)
         {
             try
@@ -251,6 +254,7 @@ namespace YARG.Core.Song
                 listings.FindListing(genPath + "_keep.png_xbox", out entry._imgListing);
                 listings.FindListing(location.Value + ".voc", out entry._vocListing);
                 entry.SetSortStrings();
+                entry.RefreshRealGuitarLink();
                 return entry;
             }
             catch (Exception e)
@@ -287,6 +291,7 @@ namespace YARG.Core.Song
             listings.FindListing(genPath + ".milo_xbox", out entry._miloListing);
             listings.FindListing(genPath + "_keep.png_xbox", out entry._imgListing);
             listings.FindListing(location + ".voc", out entry._vocListing);
+            entry.RefreshRealGuitarLink();
             return entry;
         }
 
@@ -311,6 +316,7 @@ namespace YARG.Core.Song
                 listings.FindListing(genPath + ".milo_xbox", out entry._miloListing);
                 listings.FindListing(genPath + "_keep.png_xbox", out entry._imgListing);
             }
+            entry.RefreshRealGuitarLink();
             return entry;
         }
     }

@@ -161,19 +161,17 @@ namespace RealGuitarShared
             bool saveAnyway)
         {
             var result = new TabLinkResult();
-            string? chartPath = FindChart(songFolder);
-            if (chartPath == null)
-            {
-                result.Report.Add("This song folder has no notes.mid or notes.chart (packed .sng songs aren't supported).");
-                return result;
-            }
             if (!tracks.Any(t => t.Role != TabRole.None))
             {
                 result.Report.Add("Choose at least one track to use as Lead, Rhythm or Bass.");
                 return result;
             }
-
-            var chart = SongChart.FromFile(ParseSettings.Default, chartPath);
+            var chart = PackedSongs.LoadChart(songFolder, out string problem);
+            if (chart == null)
+            {
+                result.Report.Add(problem);
+                return result;
+            }
             var alignment = Align(song, chart, tracks);
             result.Alignment = alignment;
             result.Confidence = alignment.Confidence;
@@ -221,7 +219,10 @@ namespace RealGuitarShared
                 return result;
             }
 
-            // Keep a copy of the tab beside the chart, and an existing Rocksmith link's file
+            // A .sng or CON song's companion folder is made with its first chart
+            Directory.CreateDirectory(songFolder);
+
+            // Keep a copy of the tab beside the chart, and an existing old-style link's file
             string tabCopy = "realguitar-tab" + Path.GetExtension(tabPath).ToLowerInvariant();
             try
             {

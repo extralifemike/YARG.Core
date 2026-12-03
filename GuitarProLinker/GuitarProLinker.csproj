@@ -2,7 +2,8 @@
 
     <!--
         Guitar Pro Linker: turns a Guitar Pro tab (.gp, .gpx, .gp5, .gp4, .gp3) into a Real Guitar chart for a
-        YARG / Clone Hero song you already have, synced to the song's own chart. Can browse GProTab.net.
+        YARG / Clone Hero song you already have, synced to the song's own chart. Also takes other charts.
+        Can browse GProTab.net, and opens FeedForge and Ignition in the browser.
     -->
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
@@ -17,7 +18,7 @@
 
     <ItemGroup>
         <Compile Include="..\RealGuitarShared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
-        <!-- The old Rocksmith CDLC workflow, if remove-cdlc.ps1 hasn't been run yet -->
+        <!-- The old workflow, if remove-cdlc.ps1 hasn't been run yet -->
         <Compile Remove="..\RealGuitarShared\RealGuitarWorkflow.cs" />
     </ItemGroup>
 

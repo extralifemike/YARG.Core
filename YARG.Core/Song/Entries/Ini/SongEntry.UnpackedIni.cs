@@ -336,59 +336,11 @@ namespace YARG.Core.Song
         }
         #nullable restore
 
-        /// <summary>Marks pro guitar/bass as available if the folder links a real guitar chart.</summary>
-        private void RefreshRealGuitarLink()
-        {
-            _linkedProGuitar = PartValues.Default;
-            _linkedProBass = PartValues.Default;
-            _linkedProGuitarRhythm = PartValues.Default;
-
-            var link = RealGuitarLink.TryLoad(_location);
-            if (link == null || !RealGuitarArrangementFile.IsArrangementFile(link.SourcePath))
-            {
-                // No link, or an old Rocksmith CDLC link (no longer supported)
-                return;
-            }
-
-            // Every difficulty is built from the arrangement's dynamic difficulty levels
-            if (link.HasGuitar && !_parts.ProGuitar_22Fret.IsActive())
-            {
-                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
-                {
-                    _linkedProGuitar.ActivateDifficulty(difficulty);
-                }
-            }
-
-            if (link.HasRhythm && !_parts.ProGuitar_17Fret.IsActive())
-            {
-                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
-                {
-                    _linkedProGuitarRhythm.ActivateDifficulty(difficulty);
-                }
-            }
-
-            if (link.HasBass && !_parts.ProBass_22Fret.IsActive())
-            {
-                foreach (var difficulty in RealGuitarTrackBuilder.DifficultyFractions.Keys)
-                {
-                    _linkedProBass.ActivateDifficulty(difficulty);
-                }
-            }
-        }
+        protected override string? RealGuitarLinkFolder => _location;
 
         protected override void ApplyLinkedCharts(SongChart chart)
         {
-            if (!HasRealGuitarLink)
-            {
-                return;
-            }
-
-            // Re-read the link: its offset may have been set since the entry was scanned
-            var link = RealGuitarLink.TryLoad(_location);
-            if (link != null)
-            {
-                RealGuitarLinker.Apply(chart, link);
-            }
+            ApplyRealGuitarLink(chart);
         }
 
         private Dictionary<string, string> GetSubFiles()

@@ -8,7 +8,7 @@ namespace YARG.Core.Chart.RealGuitar
         /// <summary>Seconds added to the arrangement's times (after scaling).</summary>
         public readonly double Offset;
         /// <summary>
-        /// Speed correction: YARG time = source time × TimeScale + Offset. Differs from 1 when the CDLC's audio
+        /// Speed correction: YARG time = source time × TimeScale + Offset. Differs from 1 when the other chart's audio
         /// runs at a very slightly different speed from the YARG song's.
         /// </summary>
         public readonly double TimeScale;
@@ -44,7 +44,7 @@ namespace YARG.Core.Chart.RealGuitar
     /// Works out how an external chart's timing maps onto a YARG song by comparing when notes happen.
     /// </summary>
     /// <remarks>
-    /// Every CDLC arrangement is compared with every charted YARG part (guitar, bass, drums, keys).
+    /// Every arrangement of the other chart is compared with every charted YARG part (guitar, bass, drums, keys).
     /// <list type="number">
     /// <item>Candidates: for each comparison, the strongest offsets from two searches. One votes over the offsets
     /// between every pair of notes (precise when the rhythm is distinctive); the other cross-correlates how busy

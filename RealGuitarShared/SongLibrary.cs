@@ -7,10 +7,34 @@ using YARG.Core.Chart.RealGuitar;
 
 namespace RealGuitarShared
 {
-    /// <summary>A YARG / Clone Hero song stored as a folder with a song.ini.</summary>
+    /// <summary>How a song is stored.</summary>
+    public enum SongKind
+    {
+        /// <summary>A folder with a song.ini and notes.mid / notes.chart.</summary>
+        Folder,
+        /// <summary>A Clone Hero .sng package ("SNG File").</summary>
+        Sng,
+        /// <summary>A song in a Rock Band CON package ("File", no extension).</summary>
+        Con,
+    }
+
+    /// <summary>
+    /// A YARG / Clone Hero song: a folder with a song.ini, a .sng file, or a song in a CON package.
+    /// </summary>
     public sealed class SongFolder
     {
+        /// <summary>
+        /// Where the song's Real Guitar link and charts go: the song folder itself, or for a .sng or CON song the
+        /// companion folder beside the file (made when the first chart is saved).
+        /// </summary>
         public string Path = string.Empty;
+        public SongKind Kind = SongKind.Folder;
+        /// <summary>The .sng or CON file, for packed songs.</summary>
+        public string SourceFile = string.Empty;
+        /// <summary>The song's name in the CON package's songs.dta.</summary>
+        public string ConSongName = string.Empty;
+        /// <summary>Whether the song has a chart to line Real Guitar charts up with.</summary>
+        public bool HasChart;
         public string Artist = string.Empty;
         public string Title = string.Empty;
         public string Charter = string.Empty;
@@ -30,11 +54,27 @@ namespace RealGuitarShared
             {
                 if (!Directory.Exists(root))
                     continue;
-                foreach (var ini in EnumerateSongInis(root))
+                foreach (var (file, isIni) in EnumerateSongFiles(root))
                 {
-                    var song = ReadSongIni(ini);
-                    if (song != null)
-                        songs.Add(song);
+                    if (isIni)
+                    {
+                        var song = ReadSongIni(file);
+                        if (song != null)
+                        {
+                            song.HasChart = GuitarProLinking.FindChart(song.Path) != null;
+                            songs.Add(song);
+                        }
+                    }
+                    else if (PackedSongs.IsSngFile(file))
+                    {
+                        var song = PackedSongs.ReadSng(file);
+                        if (song != null)
+                            songs.Add(song);
+                    }
+                    else
+                    {
+                        songs.AddRange(PackedSongs.ReadCon(file));
+                    }
                 }
             }
             return songs;
@@ -52,7 +92,8 @@ namespace RealGuitarShared
             }
         }
 
-        private static IEnumerable<string> EnumerateSongInis(string root)
+        /// <summary>Every song.ini, .sng file and possible CON package under a folder.</summary>
+        private static IEnumerable<(string File, bool IsIni)> EnumerateSongFiles(string root)
         {
             var pending = new Stack<string>();
             pending.Push(root);
@@ -70,13 +111,20 @@ namespace RealGuitarShared
                     continue; // unreadable folder
                 }
 
+                bool hasIni = files.Any(f => string.Equals(System.IO.Path.GetFileName(f), "song.ini", StringComparison.OrdinalIgnoreCase));
                 foreach (var file in files)
                 {
                     if (string.Equals(System.IO.Path.GetFileName(file), "song.ini", StringComparison.OrdinalIgnoreCase))
-                        yield return file;
+                        yield return (file, true);
+                    else if (!hasIni && (PackedSongs.IsSngFile(file) || PackedSongs.MightBeCon(file)))
+                        yield return (file, false);
                 }
                 foreach (var sub in folders)
-                    pending.Push(sub);
+                {
+                    // Companion folders hold Real Guitar links, not songs
+                    if (!sub.EndsWith(RealGuitarLink.COMPANION_SUFFIX, StringComparison.OrdinalIgnoreCase))
+                        pending.Push(sub);
+                }
             }
         }
 

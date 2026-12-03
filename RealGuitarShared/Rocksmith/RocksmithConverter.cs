@@ -5,11 +5,11 @@ using System.IO;
 namespace YARG.Core.Chart.RealGuitar.Rocksmith
 {
     /// <summary>
-    /// Converts Rocksmith 2014 CDLC arrangements into <see cref="RealGuitarArrangement"/>s.
+    /// Converts .psarc arrangements (other charts) into <see cref="RealGuitarArrangement"/>s.
     /// </summary>
     public static class RocksmithConverter
     {
-        /// <summary>Loads every guitar and bass arrangement from a CDLC .psarc file.</summary>
+        /// <summary>Loads every guitar and bass arrangement from a .psarc file.</summary>
         public static List<RealGuitarArrangement> LoadPsarc(string path)
         {
             using var archive = new PsarcArchive(path);

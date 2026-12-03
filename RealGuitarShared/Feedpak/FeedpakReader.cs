@@ -236,7 +236,7 @@ namespace YARG.Core.Chart.RealGuitar.Feedpak
             return note;
         }
 
-        // feedpak marks the note that links on (Rocksmith's linkNext); the model marks the note it links into
+        // feedpak marks the note that links on (link-next); the model marks the note it links into
         [ThreadStatic] private static HashSet<RealGuitarNote>? _linkNext;
         private static HashSet<RealGuitarNote> LinkNext => _linkNext ??= new HashSet<RealGuitarNote>();
 

@@ -8,7 +8,7 @@ using System.Text;
 namespace YARG.Core.Chart.RealGuitar.Rocksmith
 {
     /// <summary>
-    /// Read-only access to a Rocksmith 2014 PSARC archive (as produced for CDLC by the community toolkits).
+    /// Read-only access to a .psarc archive (one of the other chart formats).
     /// </summary>
     /// <remarks>
     /// Layout (big-endian): 32-byte header, then a table of contents that is AES-256-CFB encrypted

@@ -5,7 +5,7 @@ using System.Text;
 
 namespace YARG.Core.Chart.RealGuitar.Rocksmith
 {
-    // Rocksmith 2014 SNG (PC) reader. The SNG is the compiled arrangement the game reads at runtime:
+    // SNG (PC) reader, for .psarc charts. The SNG is the compiled arrangement read at runtime:
     // AES-256-CTR encrypted, then zlib compressed, then a little-endian binary layout.
     // Layout reference: Rocksmith2014.NET (MIT) by Tapio Malmberg.
 
@@ -109,7 +109,7 @@ namespace YARG.Core.Chart.RealGuitar.Rocksmith
         public float MaxBend;
     }
 
-    /// <summary>How long a chord shape is held (Rocksmith draws the chord over this span).</summary>
+    /// <summary>How long a chord shape is held (the chord is drawn over this span).</summary>
     public sealed class SngHandShape
     {
         public int ChordId;

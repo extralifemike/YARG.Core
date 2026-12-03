@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -17,6 +18,30 @@ namespace YARG.Core.Chart.RealGuitar
 
         public static bool IsArrangementFile(string path) =>
             string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The file a saved chart was made from (its name as saved), read from the start of the file so the whole
+        /// chart isn't loaded. Null if it can't be read.
+        /// </summary>
+        public static string? ReadSource(string path)
+        {
+            try
+            {
+                using var reader = new StreamReader(path);
+                var buffer = new char[4096];
+                int count = reader.ReadBlock(buffer, 0, buffer.Length);
+                var match = Regex.Match(new string(buffer, 0, count), "\"source\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                return match.Success ? Regex.Unescape(match.Groups[1].Value) : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Whether a chart was made from a Guitar Pro tab (otherwise it's one of the other charts).</summary>
+        public static bool IsGuitarProSource(string? source) =>
+            source != null && Regex.IsMatch(Path.GetExtension(source), @"^\.gp[x345]?$", RegexOptions.IgnoreCase);
 
         public static void Save(string path, IReadOnlyList<RealGuitarArrangement> arrangements, string source)
         {

@@ -167,7 +167,9 @@ namespace YARG.Core.Song
                 ChordHopoCancellation = true,
                 NoteSnapThreshold = NOTE_SNAP_THRESHOLD
             };
-            return SongChart.FromMidi(in parseSettings, midi);
+            var chart = SongChart.FromMidi(in parseSettings, midi);
+            ApplyRealGuitarLink(chart);
+            return chart;
         }
 
         internal static ScanResult ValidateMoggHeader(Stream stream)

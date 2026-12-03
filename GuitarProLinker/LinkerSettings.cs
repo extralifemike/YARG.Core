@@ -9,6 +9,8 @@ namespace GuitarProLinker
     public sealed class LinkerSettings
     {
         public string SongsFolder = string.Empty;
+        /// <summary>Which songs the list shows: all, Guitar Pro, Other or no chart yet.</summary>
+        public string SongKind = "All songs";
         public string DownloadsFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
         public static string Folder => Path.Combine(

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using YARG.Core.Audio;
+using YARG.Core.Chart;
+using YARG.Core.Chart.RealGuitar;
 using YARG.Core.Extensions;
 using YARG.Core.IO;
 using YARG.Core.Logging;
@@ -342,6 +344,13 @@ namespace YARG.Core.Song
             _version = version;
         }
 
+        protected override string? RealGuitarLinkFolder => RealGuitarLink.SngLinkFolder(_location);
+
+        protected override void ApplyLinkedCharts(SongChart chart)
+        {
+            ApplyRealGuitarLink(chart);
+        }
+
         public static ScanExpected<SngEntry> ProcessNewEntry(in SngFile sng, in SngFileListing listing, FileInfo info, ChartFormat format, string defaultPlaylist)
         {
             var entry = new SngEntry(sng.Version, info.FullName, AbridgedFileInfo.NormalizedLastWrite(info), format);
@@ -349,7 +358,12 @@ namespace YARG.Core.Song
 
             using var file = sng.LoadAllBytes(in listing);
             var result = ScanChart(entry, file, sng.Modifiers);
-            return result == ScanResult.Success ? entry : new ScanUnexpected(result);
+            if (result != ScanResult.Success)
+            {
+                return new ScanUnexpected(result);
+            }
+            entry.RefreshRealGuitarLink();
+            return entry;
         }
 
         public static SngEntry? TryDeserialize(string baseDirectory, ref FixedArrayStream stream, CacheReadStrings strings)
@@ -371,6 +385,7 @@ namespace YARG.Core.Song
             var format = CHART_FILE_TYPES[stream.ReadByte()].Format;
             var entry = new SngEntry(version, location, in lastWrite, format);
             entry.Deserialize(ref stream, strings);
+            entry.RefreshRealGuitarLink();
             return entry;
         }
 
@@ -383,6 +398,7 @@ namespace YARG.Core.Song
             var format = CHART_FILE_TYPES[stream.ReadByte()].Format;
             var entry = new SngEntry(version, location, in lastWrite, format);
             entry.Deserialize(ref stream, strings);
+            entry.RefreshRealGuitarLink();
             return entry;
         }
     }

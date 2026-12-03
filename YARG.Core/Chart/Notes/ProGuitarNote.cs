@@ -48,14 +48,14 @@ namespace YARG.Core.Chart
         public string ChordName { get; set; } = string.Empty;
 
         /// <summary>
-        /// Where the fretting hand sits for this note (Rocksmith's anchor): the fret under the index finger and
+        /// Where the fretting hand sits for this note (the chart's anchor): the fret under the index finger and
         /// how many frets the hand covers. 0 when the chart doesn't say.
         /// </summary>
         public int AnchorFret { get; set; }
         public int AnchorWidth { get; set; }
 
         /// <summary>
-        /// For chords: the time the chord shape is released (Rocksmith's hand shape), drawn as a held shape.
+        /// For chords: the time the chord shape is released (the chart's hand shape), drawn as a held shape.
         /// Display only; it is not scored like a sustain. 0 if the chord isn't held.
         /// </summary>
         public double HandShapeEnd { get; set; }
@@ -156,7 +156,7 @@ namespace YARG.Core.Chart
 
         Muted = 1 << 2, // TODO: would this make more sense as its own note type? physically, only strums can be muted
 
-        // Real guitar techniques (from Rocksmith-style charts)
+        // Real guitar techniques
         PalmMute       = 1 << 3,
         Harmonic       = 1 << 4,
         PinchHarmonic  = 1 << 5,

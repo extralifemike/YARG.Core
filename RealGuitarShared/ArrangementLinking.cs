@@ -98,20 +98,18 @@ namespace RealGuitarShared
         public static TabLinkResult Link(string songFolder, Loaded loaded, IReadOnlyList<TabTrackInfo> tracks, bool saveAnyway)
         {
             var result = new TabLinkResult { GoodConfidence = RealGuitarSync.CONFIDENT };
-            string? chartPath = GuitarProLinking.FindChart(songFolder);
-            if (chartPath == null)
-            {
-                result.Report.Add("This song folder has no notes.mid or notes.chart (packed .sng songs aren't supported).");
-                return result;
-            }
             var chosen = tracks.Where(t => t.Role != TabRole.None).ToList();
             if (chosen.Count == 0)
             {
                 result.Report.Add("Choose at least one part to use as Lead, Rhythm or Bass.");
                 return result;
             }
-
-            var chart = SongChart.FromFile(ParseSettings.Default, chartPath);
+            var chart = PackedSongs.LoadChart(songFolder, out string problem);
+            if (chart == null)
+            {
+                result.Report.Add(problem);
+                return result;
+            }
             var sync = RealGuitarSync.FindSync(chosen.Select(t => loaded.Arrangements[t.Index]).ToList(), chart);
             result.Confidence = sync.Confidence;
             result.Report.Add($"Lined up with the song: {sync}.");
@@ -144,6 +142,9 @@ namespace RealGuitarShared
                 arrangements.Add(arrangement);
                 result.Report.Add($"{names[role]}: \"{track.Name}\", {arrangement.GetEvents(1).Count} notes and chords.");
             }
+
+            // A .sng or CON song's companion folder is made with its first chart
+            Directory.CreateDirectory(songFolder);
 
             string linkPath = RealGuitarLink.GetPath(songFolder);
             string? existing = GuitarProLinking.ExistingSource(songFolder);

@@ -3,17 +3,19 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using RealGuitarShared;
+using YARG.Core.Chart.RealGuitar;
 using YARG.Core.Chart.RealGuitar.GuitarPro;
 
 namespace GuitarProLinker
 {
     /// <summary>
-    /// Pick a song on the left, drop a Guitar Pro tab on the right (or find one on GProTab), choose which
+    /// Pick a song on the left, drop a Guitar Pro tab or other chart on the right (or find one), choose which
     /// tracks are Lead, Rhythm and Bass, and create the Real Guitar chart.
     /// </summary>
     public sealed class MainForm : Form
@@ -27,7 +29,10 @@ namespace GuitarProLinker
 
         // Songs
         private readonly TextBox _songsBox = new() { Width = 420 };
-        private readonly TextBox _songFilter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter by artist or title" };
+        private readonly TextBox _songFilter = new() { Dock = DockStyle.Fill, PlaceholderText = "Filter by artist or title" };
+        // Which songs to list, by the kind of Real Guitar chart they have
+        private static readonly string[] SongKinds = { "All songs", "Guitar Pro", "Other", "No chart yet" };
+        private readonly ComboBox _songKind = new() { Dock = DockStyle.Right, Width = 130, DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly ListView _songList = NewList();
         private List<SongFolder> _songs = new();
 
@@ -46,7 +51,7 @@ namespace GuitarProLinker
         };
         private string? _tabPath;
         private GpSong? _tab;
-        // A chart with its own timing (feedpak), loaded in place of a tab
+        // An other chart (with its own timing), loaded in place of a tab
         private ArrangementLinking.Loaded? _loaded;
         private List<TabTrackInfo> _tracks = new();
 
@@ -58,10 +63,27 @@ namespace GuitarProLinker
         private FileSystemWatcher? _downloads;
         private DateTime _expectDownloadUntil = DateTime.MinValue;
 
+        // Other charts (FeedForge, Ignition), browsed in your web browser
+        private readonly TextBox _chartSearch = new() { Width = 260, PlaceholderText = "Artist or song" };
+        private readonly Label _songChartsLabel = new()
+        {
+            Dock = DockStyle.Top, Height = 30, Padding = new Padding(2, 10, 0, 0), ForeColor = Color.DimGray,
+        };
+        private readonly Dictionary<ChartSite, Button> _songChartButtons = new();
+        // Under the song list: shows as soon as a song is highlighted
+        // Step 3: which of the song's charts YARG uses, when it has more than one
+        private readonly ComboBox _chartChoice = new() { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly Panel _chartChoicePanel = new() { Dock = DockStyle.Top, Height = 64, Visible = false, Padding = new Padding(0, 8, 0, 0) };
+        private bool _fillingChoices;
+        private readonly Button _findChartsForSong = new() { Dock = DockStyle.Bottom, Height = 34, Visible = false };
+
         // Shared
-        // Step 2's two pages (0 = the Guitar Pro tab, 1 = finding one on GProTab), switched by the buttons above them
-        private readonly Panel[] _pages = new Panel[2];
-        private readonly Button[] _pageButtons = new Button[2];
+        // Step 2's pages, switched by the buttons above them. Guitar Pro: 0 = the tab, 1 = finding one on GProTab.
+        // Other charts: 2 = the chart (the same page as 0), 3 = finding one on FeedForge or Ignition.
+        private readonly Panel[] _pages = new Panel[4];
+        private readonly Button[] _pageButtons = new Button[4];
+        private readonly Button _openButton = new() { Text = "Open tab…", AutoSize = true };
+        private bool _otherMode;
         private static readonly Color Accent = Color.FromArgb(0, 103, 192);
         private static readonly Color AccentDark = Color.FromArgb(0, 84, 158);
         private static readonly Color Idle = Color.FromArgb(228, 234, 243);
@@ -83,7 +105,7 @@ namespace GuitarProLinker
 
         public MainForm(string? startTab)
         {
-            Text = "Guitar Pro Linker — Guitar Pro tabs as Real Guitar charts for YARG";
+            Text = "Guitar Pro Linker — Guitar Pro tabs and other charts as Real Guitar charts for YARG";
             Width = 1340;
             Height = 820;
             StartPosition = FormStartPosition.CenterScreen;
@@ -129,18 +151,29 @@ namespace GuitarProLinker
             _songList.Columns.Add("Title", 200);
             _songList.Columns.Add("Real guitar", 90);
             var songGroup = new GroupBox { Text = "1. Pick the song", Dock = DockStyle.Fill, Padding = new Padding(6) };
+            _songKind.Items.AddRange(SongKinds);
+            _songKind.SelectedItem = SongKinds.Contains(_settings.SongKind) ? _settings.SongKind : SongKinds[0];
+            var filterRow = new Panel { Dock = DockStyle.Top, Height = 26 };
+            filterRow.Controls.Add(_songFilter);
+            filterRow.Controls.Add(_songKind);
+            _findChartsForSong.Click += (_, _) => ShowPage(3);
+            _songList.SelectedIndexChanged += (_, _) =>
+            {
+                UpdateSongChartButtons();
+                RefreshChartChoices();
+            };
             songGroup.Controls.Add(_songList);
-            songGroup.Controls.Add(_songFilter);
+            songGroup.Controls.Add(filterRow);
+            songGroup.Controls.Add(_findChartsForSong);
 
             // Right, tab 1: the Guitar Pro file
-            var open = new Button { Text = "Open tab…", AutoSize = true };
-            open.Click += (_, _) => BrowseTab();
+            _openButton.Click += (_, _) => BrowseTab();
             var tabButtons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(0, 4, 0, 0) };
-            tabButtons.Controls.Add(open);
+            tabButtons.Controls.Add(_openButton);
             tabButtons.Controls.Add(new Label
             {
                 AutoSize = true, Padding = new Padding(6, 6, 0, 0), ForeColor = Color.DimGray,
-                Text = "Choose which track plays which part. Drum tracks are used to line the tab up with the song.",
+                Text = "Choose which track plays which part. Drum tracks are used to line a tab up with the song.",
             });
 
             _trackGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Track", ReadOnly = true, FillWeight = 40 });
@@ -205,20 +238,28 @@ namespace GuitarProLinker
             siteTab.Controls.Add(_siteStatus);
             siteTab.Controls.Add(siteTop);
 
-            // Step 2: two clear buttons choose the page (Find tabs first, then the tab itself)
+            // Right, page 4: other charts on FeedForge and Ignition (in the browser)
+            var chartPage = BuildChartPage();
+
+            // Step 2: a Guitar Pro section and an Other Charts section, each with its two pages
             _pages[0] = tabPage;
             _pages[1] = siteTab;
+            _pages[2] = tabPage;
+            _pages[3] = chartPage;
             _pageButtons[0] = PageButton("Guitar Pro tab", 0);
             _pageButtons[1] = PageButton("Find tabs (GProTab)", 1);
-            var pageBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(0, 2, 0, 0), WrapContents = false };
-            pageBar.Controls.Add(_pageButtons[1]);
-            pageBar.Controls.Add(_pageButtons[0]);
+            _pageButtons[2] = PageButton("Other chart", 2);
+            _pageButtons[3] = PageButton("Find charts", 3);
+            var gpRow = SectionRow("Guitar Pro", _pageButtons[1], _pageButtons[0]);
+            var otherRow = SectionRow("Other charts", _pageButtons[3], _pageButtons[2]);
             var pageHost = new Panel { Dock = DockStyle.Fill };
             pageHost.Controls.Add(tabPage);
             pageHost.Controls.Add(siteTab);
-            var tabGroup = new GroupBox { Text = "2. Get the Guitar Pro tab", Dock = DockStyle.Fill, Padding = new Padding(6) };
+            pageHost.Controls.Add(chartPage);
+            var tabGroup = new GroupBox { Text = "2. Get the chart", Dock = DockStyle.Fill, Padding = new Padding(6) };
             tabGroup.Controls.Add(pageHost);
-            tabGroup.Controls.Add(pageBar);
+            tabGroup.Controls.Add(otherRow);
+            tabGroup.Controls.Add(gpRow);
             ShowPage(0);
 
             var split = new SplitContainer { Dock = DockStyle.Fill };
@@ -229,10 +270,18 @@ namespace GuitarProLinker
             _create.FlatAppearance.BorderColor = AccentDark;
             _create.FlatAppearance.MouseOverBackColor = AccentDark;
             var createGroup = new GroupBox { Text = "3. Create", Dock = DockStyle.Right, Width = 230, Padding = new Padding(8) };
+            _chartChoicePanel.Controls.Add(_chartChoice);
+            _chartChoicePanel.Controls.Add(new Label
+            {
+                Dock = DockStyle.Top, Height = 24, Text = "Linked chart (what YARG uses):",
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            });
+            _chartChoice.SelectedIndexChanged += (_, _) => UseChosenChart();
+            createGroup.Controls.Add(_chartChoicePanel);
             createGroup.Controls.Add(new Label
             {
                 Dock = DockStyle.Top, Height = 90, ForeColor = Color.DimGray, Padding = new Padding(0, 10, 0, 0),
-                Text = "Lines the tab up with the song and saves the Real Guitar chart in the song's folder.",
+                Text = "Lines the tab or chart up with the song and saves the Real Guitar chart in the song's folder.",
             });
             createGroup.Controls.Add(_create);
 
@@ -265,24 +314,57 @@ namespace GuitarProLinker
             return button;
         }
 
+        /// <summary>One section of step 2: its name, then its page buttons.</summary>
+        private static FlowLayoutPanel SectionRow(string name, params Button[] buttons)
+        {
+            var row = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(0, 2, 0, 0), WrapContents = false };
+            row.Controls.Add(new Label
+            {
+                Text = name, Width = 110, Height = 38, TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(60, 70, 85),
+            });
+            foreach (var button in buttons)
+                row.Controls.Add(button);
+            return row;
+        }
+
         /// <summary>Shows one of step 2's pages and highlights its button.</summary>
         private void ShowPage(int index)
         {
-            for (int i = 0; i < _pages.Length; i++)
+            var shown = _pages[index];
+            foreach (var page in _pages.Distinct())
+                page.Visible = page == shown;
+            for (int i = 0; i < _pageButtons.Length; i++)
             {
-                bool shown = i == index;
-                _pages[i].Visible = shown;
+                bool on = i == index;
                 var button = _pageButtons[i];
-                button.BackColor = shown ? Accent : Idle;
-                button.ForeColor = shown ? Color.White : Color.FromArgb(25, 35, 50);
-                button.FlatAppearance.BorderColor = shown ? AccentDark : IdleBorder;
-                button.FlatAppearance.MouseOverBackColor = shown ? AccentDark : Color.FromArgb(210, 222, 238);
+                button.BackColor = on ? Accent : Idle;
+                button.ForeColor = on ? Color.White : Color.FromArgb(25, 35, 50);
+                button.FlatAppearance.BorderColor = on ? AccentDark : IdleBorder;
+                button.FlatAppearance.MouseOverBackColor = on ? AccentDark : Color.FromArgb(210, 222, 238);
+            }
+
+            if (index == 0 || index == 2)
+            {
+                _otherMode = index == 2;
+                _openButton.Text = _otherMode ? "Open chart…" : "Open tab…";
+                if (_tab == null && _loaded == null)
+                {
+                    _tabLabel.Text = _otherMode
+                        ? "Drop an other chart here, or click Open chart…"
+                        : "Drop a Guitar Pro file here (.gp, .gpx, .gp5, .gp4, .gp3), or click Open tab…";
+                }
             }
         }
 
         private void WireEvents()
         {
             _songFilter.TextChanged += (_, _) => FillSongList();
+            _songKind.SelectedIndexChanged += (_, _) =>
+            {
+                _settings.SongKind = _songKind.SelectedItem as string ?? SongKinds[0];
+                FillSongList();
+            };
             _create.Click += async (_, _) => await CreateAsync();
 
             DragEnter += (_, e) =>
@@ -296,7 +378,12 @@ namespace GuitarProLinker
                     return;
                 foreach (var path in paths)
                 {
-                    if (File.Exists(path) || ArrangementLinking.CanRead(path))
+                    // A .sng or CON song from the list: pick it rather than reading it as a tab
+                    var packed = _songs.FirstOrDefault(s => s.Kind != SongKind.Folder &&
+                        string.Equals(s.SourceFile, path, StringComparison.OrdinalIgnoreCase));
+                    if (packed != null)
+                        SelectSongFolder(packed.Path);
+                    else if (File.Exists(path) || ArrangementLinking.CanRead(path))
                         LoadTab(path);
                     else if (Directory.Exists(path))
                         SelectSongFolder(path);
@@ -335,13 +422,16 @@ namespace GuitarProLinker
             }
             Log($"Scanning {folder}…");
             _songs = await Task.Run(() => SongLibrary.Scan(new[] { folder })
-                .Where(s => GuitarProLinking.FindChart(s.Path) != null)
+                .Where(s => s.HasChart)
                 .OrderBy(s => s.Artist, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Title, StringComparer.OrdinalIgnoreCase)
                 .ToList());
             _settings.SongsFolder = folder;
             _settings.Save();
             FillSongList();
-            Log($"{_songs.Count} songs with a chart.");
+            int sng = _songs.Count(s => s.Kind == SongKind.Sng);
+            int con = _songs.Count(s => s.Kind == SongKind.Con);
+            Log(sng + con == 0 ? $"{_songs.Count} songs." :
+                $"{_songs.Count} songs ({sng} .sng files, {con} from Rock Band CON packages).");
         }
 
         private void FillSongList()
@@ -349,6 +439,7 @@ namespace GuitarProLinker
             string filter = GProTabClient.Normalize(_songFilter.Text);
             var words = filter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             string? selected = SelectedSong()?.Path;
+            string kindFilter = _songKind.SelectedItem as string ?? SongKinds[0];
 
             _songList.BeginUpdate();
             _songList.Items.Clear();
@@ -357,7 +448,10 @@ namespace GuitarProLinker
                 string text = GProTabClient.Normalize(song.Artist + " " + song.Title);
                 if (words.Any(w => !text.Contains(w)))
                     continue;
-                var item = new ListViewItem(new[] { song.Artist, song.Title, LinkKind(song.Path) }) { Tag = song };
+                string kind = LinkKind(song.Path);
+                if (kindFilter != SongKinds[0] && (kindFilter == SongKinds[3] ? kind.Length > 0 : kind != kindFilter))
+                    continue;
+                var item = new ListViewItem(new[] { song.Artist, song.Title, kind }) { Tag = song };
                 _songList.Items.Add(item);
                 if (song.Path == selected)
                     item.Selected = true;
@@ -365,12 +459,14 @@ namespace GuitarProLinker
             _songList.EndUpdate();
         }
 
+        /// <summary>"Guitar Pro" or "Other" for the kind of Real Guitar chart a song has; empty if none.</summary>
         private static string LinkKind(string folder)
         {
             string? source = GuitarProLinking.ExistingSource(folder);
             if (source == null) return "";
-            if (source.Equals(GuitarProLinking.ARRANGEMENT_FILE, StringComparison.OrdinalIgnoreCase)) return "Tab";
-            return source.EndsWith(".psarc", StringComparison.OrdinalIgnoreCase) ? "CDLC" : "Linked";
+            if (!source.Equals(GuitarProLinking.ARRANGEMENT_FILE, StringComparison.OrdinalIgnoreCase)) return "Other";
+            string? madeFrom = RealGuitarArrangementFile.ReadSource(Path.Combine(folder, GuitarProLinking.ARRANGEMENT_FILE));
+            return RealGuitarArrangementFile.IsGuitarProSource(madeFrom) ? "Guitar Pro" : "Other";
         }
 
         /// <summary>Refreshes one song's "Real guitar" column without rebuilding the list.</summary>
@@ -401,6 +497,7 @@ namespace GuitarProLinker
                     Log($"{folder} isn't a song folder with a chart.");
                     return;
                 }
+                song.HasChart = true;
                 _songs.Add(song);
             }
             _songFilter.Text = string.Empty;
@@ -422,7 +519,9 @@ namespace GuitarProLinker
         {
             using var dialog = new OpenFileDialog
             {
-                Filter = "Guitar Pro tabs and feedpaks|*.gp;*.gpx;*.gp5;*.gp4;*.gp3;*.feedpak|All files|*.*",
+                Filter = _otherMode
+                    ? "Other charts|*.feedpak;*.psarc;*.zip|All files|*.*"
+                    : "Guitar Pro tabs|*.gp;*.gpx;*.gp5;*.gp4;*.gp3|All files|*.*",
                 InitialDirectory = Directory.Exists(_settings.DownloadsFolder) ? _settings.DownloadsFolder : "",
             };
             if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -431,6 +530,13 @@ namespace GuitarProLinker
 
         private void LoadTab(string path)
         {
+            // A zip holding an other chart: take the chart out first
+            if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !ArrangementLinking.CanRead(path))
+            {
+                string? inner = ExtractChart(path);
+                if (inner == null) { Log($"{Path.GetFileName(path)} has no chart inside it."); return; }
+                path = inner;
+            }
             if (ArrangementLinking.CanRead(path))
             {
                 LoadArrangements(path);
@@ -468,7 +574,7 @@ namespace GuitarProLinker
             }
         }
 
-        /// <summary>A chart that has its own timing (a feedpak): its parts go in the same track list.</summary>
+        /// <summary>An other chart (it has its own timing): its parts go in the same track list.</summary>
         private void LoadArrangements(string path)
         {
             try
@@ -485,7 +591,7 @@ namespace GuitarProLinker
                 _trackGrid.Rows.Clear();
                 foreach (var t in _tracks)
                     _trackGrid.Rows.Add(t.Name, t.Tuning, t.Notes, RoleText(t.Role));
-                ShowPage(0);
+                ShowPage(2);
                 Log($"Opened {Path.GetFileName(path.TrimEnd('\\', '/'))}: " + string.Join(", ",
                     _tracks.Where(t => t.Role != TabRole.None).Select(t => $"{t.Role} = \"{t.Name}\"")));
                 foreach (var warning in loaded.Warnings) Log("Note: " + warning);
@@ -533,7 +639,7 @@ namespace GuitarProLinker
             if (_busy) return;
             var song = SelectedSong();
             if (song == null) { Log("Pick the song on the left first."); return; }
-            if ((_tab == null && _loaded == null) || _tabPath == null) { Log("Open or drop a Guitar Pro tab first."); return; }
+            if ((_tab == null && _loaded == null) || _tabPath == null) { Log("Open or drop a Guitar Pro tab or other chart first."); return; }
             if (!_trackGrid.EndEdit() || !ReadRoles()) return;
 
             string? existing = GuitarProLinking.ExistingSource(song.Path);
@@ -545,6 +651,9 @@ namespace GuitarProLinker
                     "Replace link?", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes) return;
             }
+
+            // Keep the chart the song has now, so it can still be chosen afterwards
+            ChartChoices.RememberCurrent(song.Path);
 
             SetBusy(true);
             try
@@ -569,7 +678,10 @@ namespace GuitarProLinker
                     result = await Task.Run(() => Run(true));
                 }
                 ShowResult(result);
+                if (result.Saved)
+                    ChartChoices.RememberCurrent(song.Path);
                 UpdateSongRow(song); // just this row, so the list keeps its scroll position
+                RefreshChartChoices();
             }
             catch (Exception ex)
             {
@@ -585,6 +697,48 @@ namespace GuitarProLinker
         {
             foreach (var line in result.Report) Log(line);
             foreach (var line in result.Warnings) Log("Note: " + line);
+        }
+
+        /// <summary>Shows the "Linked chart" choice when the picked song has more than one chart.</summary>
+        private void RefreshChartChoices()
+        {
+            var song = SelectedSong();
+            var choices = song == null ? new List<ChartChoices.Choice>() : ChartChoices.List(song.Path);
+            _fillingChoices = true;
+            _chartChoice.Items.Clear();
+            foreach (var choice in choices)
+            {
+                _chartChoice.Items.Add(new ChoiceItem(choice));
+                if (choice.InUse)
+                    _chartChoice.SelectedIndex = _chartChoice.Items.Count - 1;
+            }
+            _fillingChoices = false;
+            _chartChoicePanel.Visible = choices.Count > 1;
+        }
+
+        private void UseChosenChart()
+        {
+            if (_fillingChoices || _busy) return;
+            var song = SelectedSong();
+            if (song == null || _chartChoice.SelectedItem is not ChoiceItem item || item.Choice.InUse) return;
+            try
+            {
+                ChartChoices.Use(song.Path, item.Choice);
+                Log($"{song.Artist} — {song.Title} now uses its {item.Choice.Label}. Restart YARG (or rescan) to play it.");
+            }
+            catch (Exception ex)
+            {
+                Log($"Couldn't switch charts: {ex.Message}");
+            }
+            UpdateSongRow(song);
+            RefreshChartChoices();
+        }
+
+        private sealed class ChoiceItem
+        {
+            public readonly ChartChoices.Choice Choice;
+            public ChoiceItem(ChartChoices.Choice choice) => Choice = choice;
+            public override string ToString() => Choice.Label;
         }
 
         private void SetBusy(bool busy)
@@ -776,7 +930,9 @@ namespace GuitarProLinker
         private void OnDownloaded(string path)
         {
             if (DateTime.Now > _expectDownloadUntil ||
-                !(GuitarProFile.HasGuitarProExtension(path) || path.EndsWith(".feedpak", StringComparison.OrdinalIgnoreCase)))
+                !(GuitarProFile.HasGuitarProExtension(path) || path.EndsWith(".feedpak", StringComparison.OrdinalIgnoreCase) ||
+                  path.EndsWith(".psarc", StringComparison.OrdinalIgnoreCase) ||
+                  path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
                 return;
             _expectDownloadUntil = DateTime.MinValue;
             BeginInvoke(new Action(async () =>
@@ -800,6 +956,134 @@ namespace GuitarProLinker
         }
 
         // ------------------------------------------------------------------------------------------------
+
+        // ------------------------------------------------------------------------------------------------
+        // Other charts (FeedForge, Ignition): browsed in your web browser
+
+        private Panel BuildChartPage()
+        {
+            var intro = new Label
+            {
+                Dock = DockStyle.Top, Height = 64, Padding = new Padding(2, 4, 2, 0), ForeColor = Color.FromArgb(40, 50, 65),
+                Font = new Font("Segoe UI", 10f),
+                Text = "Other charts are downloaded in your web browser: sign in on the site and download the chart. " +
+                       "The Linker opens it by itself when it lands in your Downloads folder, or drop it here.",
+            };
+
+            // Big, obvious buttons for each site
+            var browseRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(0, 4, 0, 0), WrapContents = false };
+            foreach (var site in ChartSite.All)
+            {
+                var button = BigButton($"Browse {site.Name}");
+                button.Click += (_, _) => Browse(site.Home);
+                browseRow.Controls.Add(button);
+            }
+
+            // The highlighted song, on each site
+            _songChartsLabel.Text = "Highlight a song on the left to look for it on each site.";
+            var songRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(0, 4, 0, 0), WrapContents = false };
+            foreach (var site in ChartSite.All)
+            {
+                var button = BigButton(string.Empty);
+                button.Visible = false;
+                button.Click += (_, _) =>
+                {
+                    var song = SelectedSong();
+                    if (song != null) Browse(site.SearchUrl(song.Title));
+                };
+                _songChartButtons[site] = button;
+                songRow.Controls.Add(button);
+            }
+
+            // Or any search
+            var go = new Button { Text = "Search both sites", AutoSize = true };
+            go.Click += (_, _) => SearchBothSites(_chartSearch.Text);
+            _chartSearch.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SearchBothSites(_chartSearch.Text); }
+            };
+            var searchRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(0, 8, 0, 0) };
+            searchRow.Controls.Add(_chartSearch);
+            searchRow.Controls.Add(go);
+
+            var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
+            panel.Controls.Add(searchRow);
+            panel.Controls.Add(songRow);
+            panel.Controls.Add(_songChartsLabel);
+            panel.Controls.Add(browseRow);
+            panel.Controls.Add(intro);
+            UpdateSongChartButtons();
+            return panel;
+        }
+
+        private static Button BigButton(string text)
+        {
+            var button = new Button
+            {
+                Text = text, AutoSize = true, MinimumSize = new Size(220, 50), Padding = new Padding(14, 4, 14, 4),
+                Margin = new Padding(0, 0, 12, 0), FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White,
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold), Cursor = Cursors.Hand,
+            };
+            button.FlatAppearance.BorderColor = AccentDark;
+            button.FlatAppearance.MouseOverBackColor = AccentDark;
+            return button;
+        }
+
+        /// <summary>Shows the "find this song" buttons as soon as a song is highlighted.</summary>
+        private void UpdateSongChartButtons()
+        {
+            var song = SelectedSong();
+            _findChartsForSong.Visible = song != null;
+            if (song != null)
+                _findChartsForSong.Text = $"Find charts for “{song.Title}”";
+            _songChartsLabel.Text = song == null
+                ? "Highlight a song on the left to look for it on each site."
+                : $"{song.Artist} — {song.Title}:";
+            foreach (var pair in _songChartButtons)
+            {
+                pair.Value.Visible = song != null;
+                if (song != null)
+                    pair.Value.Text = $"Find “{song.Title}” on {pair.Key.Name}";
+            }
+        }
+
+        private void SearchBothSites(string query)
+        {
+            query = query.Trim();
+            if (query.Length == 0) return;
+            foreach (var site in ChartSite.All)
+                Browse(site.SearchUrl(query));
+        }
+
+        /// <summary>Opens a site in the browser and watches Downloads for the chart for a while.</summary>
+        private void Browse(string url)
+        {
+            _expectDownloadUntil = DateTime.Now.AddMinutes(30);
+            OpenInBrowser(url);
+            Log($"Opened {new Uri(url).Host} in your browser. A chart you download there opens here by itself.");
+        }
+
+        /// <summary>Takes the first chart out of a zip, next to the zip. Null if there isn't one.</summary>
+        private string? ExtractChart(string zipPath)
+        {
+            try
+            {
+                using var zip = ZipFile.OpenRead(zipPath);
+                var entry = zip.Entries.FirstOrDefault(e =>
+                    e.Name.EndsWith(".psarc", StringComparison.OrdinalIgnoreCase) ||
+                    e.Name.EndsWith(".feedpak", StringComparison.OrdinalIgnoreCase));
+                if (entry == null) return null;
+                string target = Path.Combine(Path.GetDirectoryName(zipPath) ?? ".", entry.Name);
+                if (!File.Exists(target))
+                    entry.ExtractToFile(target);
+                return target;
+            }
+            catch (Exception ex)
+            {
+                Log($"Couldn't open {Path.GetFileName(zipPath)}: {ex.Message}");
+                return null;
+            }
+        }
 
         private void Log(string line)
         {

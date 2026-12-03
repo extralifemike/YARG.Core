@@ -63,6 +63,37 @@ namespace YARG.Core.Chart.RealGuitar
         public static string GetPath(string songFolder) => Path.Combine(songFolder, FILE_NAME);
 
         /// <summary>
+        /// Packed songs (a .sng file or a Rock Band CON package) can't hold a link inside them, so theirs lives in a
+        /// companion folder beside the file: "Song.sng.realguitar" for a .sng, and
+        /// "Pack.realguitar\&lt;song&gt;" for each song in a CON package.
+        /// </summary>
+        public const string COMPANION_SUFFIX = ".realguitar";
+
+        /// <summary>The folder that holds a .sng file's link.</summary>
+        public static string SngLinkFolder(string sngPath) => sngPath + COMPANION_SUFFIX;
+
+        /// <summary>The folder that holds the link for one song (by its songs.dta name) in a CON package.</summary>
+        public static string ConLinkFolder(string conPath, string songName) =>
+            Path.Combine(conPath + COMPANION_SUFFIX, SafeFolderName(songName));
+
+        /// <summary>A song name made safe to use as a folder name.</summary>
+        public static string SafeFolderName(string name)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            var chars = name.ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (Array.IndexOf(invalid, chars[i]) >= 0 || chars[i] == ':' || chars[i] == '*' || chars[i] == '?' ||
+                    chars[i] == '"' || chars[i] == '<' || chars[i] == '>' || chars[i] == '|' || chars[i] == '/' || chars[i] == '\\')
+                {
+                    chars[i] = '_';
+                }
+            }
+            string result = new string(chars).Trim().TrimEnd('.');
+            return result.Length > 0 ? result : "song";
+        }
+
+        /// <summary>
         /// Reads the link file from a song folder. Returns null if there is none or it cannot be used.
         /// This is called for every song on startup, so a folder without a link costs one file check.
         /// </summary>

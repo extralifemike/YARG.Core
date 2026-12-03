@@ -240,7 +240,7 @@ namespace YARG.Core.Chart.RealGuitar.GuitarPro
 
                 double end = toSeconds(note.Quarter + note.Length);
                 double length = double.IsNaN(end) ? 0 : end - time;
-                // Short notes aren't held; longer ones sustain for most of their length (Rocksmith style)
+                // Short notes aren't held; longer ones sustain for most of their length
                 double sustain = length >= 0.35 ? length * 0.92 : 0;
                 current.Sustain = Math.Max(current.Sustain, sustain);
 
@@ -314,7 +314,7 @@ namespace YARG.Core.Chart.RealGuitar.GuitarPro
         }
 
         /// <summary>
-        /// Where the fretting hand sits (Rocksmith's anchors), which tabs don't say: the lowest fretted note,
+        /// Where the fretting hand sits (the chart's anchors), which tabs don't say: the lowest fretted note,
         /// kept while the following notes still fit in a four-fret hand.
         /// </summary>
         private static void SetAnchors(List<RealGuitarEvent> events)
